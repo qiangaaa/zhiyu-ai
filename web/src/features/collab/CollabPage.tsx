@@ -18,20 +18,24 @@ import {
 } from "./data";
 import "./collab.css";
 
+/** 把协作页头像色值映射为 CSS 类名后缀。 */
 function toneClass(tone: CollabTone) {
   return `collab-tone-${tone}`;
 }
 
+/** 提取会话最后一条消息的摘要文本。 */
 function lastPreview(conversation: CollabConversation) {
   const last = conversation.messages[conversation.messages.length - 1];
   if (!last) return "还没有消息，打个招呼吧";
   return last.file ? `[文件] ${last.file.name}` : last.text ?? "";
 }
 
+/** 提取会话最后一条消息的时间。 */
 function lastTime(conversation: CollabConversation) {
   return conversation.messages[conversation.messages.length - 1]?.time ?? "";
 }
 
+/** 返回本地当前时间，格式 HH:mm。 */
 function nowTime() {
   const now = new Date();
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -39,16 +43,19 @@ function nowTime() {
 
 const TONES: CollabTone[] = ["blue", "green", "amber", "purple", "rose"];
 
+/** 根据用户 ID 稳定分配一个头像色。 */
 function toneFor(seed: string): CollabTone {
   let total = 0;
   for (const char of seed) total += char.charCodeAt(0);
   return TONES[total % TONES.length];
 }
 
+/** 取姓名第一个字符作为头像文字。 */
 function initialsOf(name: string) {
   return name.trim().slice(0, 1) || "?";
 }
 
+/** 把 API 好友关系转换为联系人页展示模型。 */
 function toCollabFriend(relation: CollabFriendRelation): CollabFriend {
   const name = relation.user.display_name;
   return {
@@ -63,6 +70,7 @@ function toCollabFriend(relation: CollabFriendRelation): CollabFriend {
   };
 }
 
+/** 把 API 好友申请转换为好友请求页展示模型。 */
 function toCollabRequest(item: CollabFriendRequestItem): CollabFriendRequest {
   const name = item.from_user.display_name;
   return {
@@ -109,6 +117,7 @@ export function CollabPage() {
 
   const me = user?.display_name?.slice(0, 1) || "我";
 
+  /** 加载好友、收到/发出申请与屏蔽列表，并刷新页面状态。 */
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -163,17 +172,20 @@ export function CollabPage() {
   }, [contactQuery, friends]);
   const blockedIds = useMemo(() => new Set(blocks.map((item) => item.user.id)), [blocks]);
 
+  /** 切换当前会话并清除未读（好友对话后端接入后使用）。 */
   const openConversation = (id: string) => {
     setActiveId(id);
     setConversations((prev) => prev.map((item) => (item.id === id ? { ...item, unread: 0 } : item)));
     navigate(`/collab/chats/${id}`);
   };
 
+  /** 好友对话暂未接入时提示用户，不创建假的会话数据。 */
   const startChat = (friendId: string) => {
     void friendId;
     toast("好友对话将在后续版本开放");
   };
 
+  /** 接受好友申请并刷新好友/申请列表。 */
   const acceptRequest = async (request: CollabFriendRequest) => {
     try {
       await collabApi.acceptFriendRequest(request.id);
@@ -184,6 +196,7 @@ export function CollabPage() {
     }
   };
 
+  /** 拒绝好友申请并刷新好友/申请列表。 */
   const ignoreRequest = async (request: CollabFriendRequest) => {
     try {
       await collabApi.rejectFriendRequest(request.id);
@@ -194,6 +207,7 @@ export function CollabPage() {
     }
   };
 
+  /** 撤回自己发出的好友申请并刷新列表。 */
   const cancelRequest = async (request: CollabFriendRequestItem) => {
     try {
       await collabApi.cancelFriendRequest(request.id);
@@ -204,6 +218,7 @@ export function CollabPage() {
     }
   };
 
+  /** 按输入关键词搜索可添加的同事。 */
   const searchUsers = async () => {
     const q = addQuery.trim();
     if (!q) {
@@ -222,6 +237,7 @@ export function CollabPage() {
     }
   };
 
+  /** 向搜索结果中的同事发送好友申请。 */
   const addFriend = async (target: CollabUserBrief) => {
     try {
       await collabApi.sendFriendRequest(target.id);
@@ -233,6 +249,7 @@ export function CollabPage() {
     }
   };
 
+  /** 确认后屏蔽好友，并刷新好友与屏蔽列表。 */
   const blockFriend = async (friend: CollabFriend) => {
     if (!window.confirm(`屏蔽 ${friend.name} 后，对方不能再向你发送好友申请或消息，确定屏蔽吗？`)) return;
     try {
@@ -244,6 +261,7 @@ export function CollabPage() {
     }
   };
 
+  /** 解除对指定用户的屏蔽并刷新列表。 */
   const unblockFriend = async (user: Pick<CollabUserBrief, "id" | "display_name">) => {
     try {
       await collabApi.unblockUser(user.id);
@@ -254,6 +272,7 @@ export function CollabPage() {
     }
   };
 
+  /** 确认后删除好友关系并刷新好友列表。 */
   const removeFriend = async (friend: CollabFriend) => {
     if (!window.confirm(`确定删除好友 ${friend.name} 吗？`)) return;
     try {
@@ -265,6 +284,7 @@ export function CollabPage() {
     }
   };
 
+  /** 向当前会话追加本地消息（好友对话后端接入后的临时兼容路径）。 */
   const sendMessage = () => {
     const text = draft.trim();
     if (!text || !activeConversation) return;
@@ -284,6 +304,7 @@ export function CollabPage() {
     setDraft("");
   };
 
+  /** 输入法组合态不发送，Enter 发送、Shift+Enter 换行。 */
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -291,6 +312,7 @@ export function CollabPage() {
     }
   };
 
+  /** 切换联系人页签并导航到联系人页面。 */
   const goContacts = (tab?: "friends" | "requests" | "shared") => {
     if (tab) setContactTab(tab);
     navigate("/collab/contacts");

@@ -28,6 +28,7 @@ RELATION_LOCK = threading.Lock()
 
 
 def _get_request(db: Session, request_id: str, *, for_update: bool = False) -> FriendRequest:
+    """按 ID 查询好友申请；必要时对申请行加锁。"""
     if for_update:
         row = db.execute(
             select(FriendRequest).where(FriendRequest.id == request_id).with_for_update()
@@ -74,6 +75,7 @@ def _create_friend_request_locked(
     user: User,
     redis,
 ):
+    """在关系锁内完成好友申请的校验、创建与落库。"""
     if not auth_service.hit(
         redis, f"collab:friend_request:{user.id}",
         collab_service.FRIEND_REQUEST_DAILY_LIMIT, 86400,
@@ -149,6 +151,7 @@ def list_friend_requests(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """查询当前用户收到或发出的好友申请。"""
     if status != "all" and status not in collab_service.VALID_REQUEST_STATUSES:
         raise BizError(400, "无效的好友申请状态")
     filters = [
@@ -171,6 +174,7 @@ def _accept_friend_request_locked(
     db: Session,
     user: User,
 ):
+    """在关系锁内接受好友申请并写入好友关系。"""
     row = _get_request(db, request_id)
     if row.to_user_id != user.id:
         raise BizError(403, "只能处理发给自己的好友申请")
@@ -209,6 +213,7 @@ def accept_friend_request(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """接受发给自己的好友申请。"""
     with RELATION_LOCK:
         return _accept_friend_request_locked(request_id, request, db, user)
 
@@ -220,6 +225,7 @@ def reject_friend_request(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """拒绝发给自己的好友申请。"""
     row = _get_request(db, request_id, for_update=True)
     if row.to_user_id != user.id:
         raise BizError(403, "只能处理发给自己的好友申请")
@@ -247,6 +253,7 @@ def cancel_friend_request(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """撤回自己发出的好友申请。"""
     row = _get_request(db, request_id, for_update=True)
     if row.from_user_id != user.id:
         raise BizError(403, "只能撤回自己发出的好友申请")
@@ -272,6 +279,7 @@ def list_friends(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """查询当前用户的好友列表。"""
     rows = db.execute(
         select(Friendship).where(
             or_(Friendship.user_a_id == user.id, Friendship.user_b_id == user.id)
@@ -287,6 +295,7 @@ def delete_friend(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """删除当前用户与指定用户的好友关系。"""
     friendship = collab_service.get_friendship(db, user.id, user_id)
     if friendship is None:
         raise BizError(404, "对方不是你的好友")
@@ -305,6 +314,7 @@ def list_blocks(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """查询当前用户的屏蔽列表。"""
     rows = db.execute(
         select(UserBlock).where(UserBlock.blocker_id == user.id).order_by(UserBlock.created_at.desc())
     ).scalars().all()
@@ -318,6 +328,7 @@ def block_user(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """屏蔽指定用户并取消双方待处理申请。"""
     target = db.get(User, payload.user_id.strip())
     if target is None or target.status != "active" or target.role == "system":
         raise BizError(404, "用户不存在或不可屏蔽")
@@ -362,6 +373,7 @@ def unblock_user(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """解除对指定用户的屏蔽。"""
     block = db.execute(
         select(UserBlock).where(
             UserBlock.blocker_id == user.id, UserBlock.blocked_id == user_id

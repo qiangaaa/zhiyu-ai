@@ -9,12 +9,14 @@ ADMIN_USERS = f"{API}/admin/users"
 
 
 def _login(client, username: str, password: str) -> dict:
+    """登录测试账号并返回认证请求头。"""
     response = client.post(f"{API}/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
 
 
 def _create_user(client, admin_headers, username: str, display_name: str, employee_no: str) -> dict:
+    """通过管理员接口创建测试用户并返回用户数据。"""
     response = client.post(ADMIN_USERS, json={
         "username": username, "display_name": display_name,
         "employee_no": employee_no, "password": "Init@12345",
@@ -24,16 +26,19 @@ def _create_user(client, admin_headers, username: str, display_name: str, employ
 
 
 def _admin_headers(client, seeded_admin) -> dict:
+    """以 seeded_admin 登录并返回认证请求头。"""
     return _login(client, seeded_admin["username"], seeded_admin["password"])
 
 
 def _send_friend_request(client, alice_h, bob_id) -> str:
+    """发送好友申请并返回申请 ID。"""
     sent = client.post(f"{COLLAB}/friend-requests", json={"to_user_id": bob_id}, headers=alice_h)
     assert sent.status_code == 200, sent.text
     return sent.json()["data"]["id"]
 
 
 def test_block_prevents_requests_and_unblock_restores(client, seeded_admin):
+    """屏蔽后双向禁止申请，解除后恢复。"""
     admin = _admin_headers(client, seeded_admin)
     alice = _create_user(client, admin, "blk_alice", " Alice ", "E3001")
     carol = _create_user(client, admin, "blk_carol", " Carol ", "E3002")
@@ -71,6 +76,7 @@ def test_block_prevents_requests_and_unblock_restores(client, seeded_admin):
 
 
 def test_block_cancels_pending_request_and_accept_is_blocked(client, seeded_admin):
+    """屏蔽会取消待处理申请并阻止接受。"""
     admin = _admin_headers(client, seeded_admin)
     _create_user(client, admin, "pend_alice", "王五", "E3101")
     carol = _create_user(client, admin, "pend_carol", "赵六", "E3102")
@@ -90,6 +96,7 @@ def test_block_cancels_pending_request_and_accept_is_blocked(client, seeded_admi
 
 
 def test_delete_friend_removes_relationship_and_keeps_ability_to_reapply(client, seeded_admin):
+    """删除好友后关系消失且可以重新申请。"""
     admin = _admin_headers(client, seeded_admin)
     _create_user(client, admin, "del_alice", "甲", "E3201")
     bob = _create_user(client, admin, "del_bob", "乙", "E3202")
@@ -121,5 +128,6 @@ def test_delete_friend_removes_relationship_and_keeps_ability_to_reapply(client,
 
 
 def _db(client):
+    """取得当前测试客户端的数据库会话。"""
     gen = client.app.dependency_overrides[get_db]()
     return next(gen)

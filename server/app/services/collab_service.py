@@ -33,6 +33,7 @@ def pair(a: str, b: str) -> tuple[str, str]:
 
 
 def get_friendship(db: Session, a: str, b: str) -> Friendship | None:
+    """查询两个用户之间的好友关系。"""
     left, right = pair(a, b)
     return db.execute(
         select(Friendship).where(Friendship.user_a_id == left, Friendship.user_b_id == right)
@@ -40,10 +41,12 @@ def get_friendship(db: Session, a: str, b: str) -> Friendship | None:
 
 
 def are_friends(db: Session, a: str, b: str) -> bool:
+    """判断两个用户是否已经是好友。"""
     return get_friendship(db, a, b) is not None
 
 
 def is_blocked(db: Session, blocker_id: str, blocked_id: str) -> bool:
+    """判断 blocker 是否屏蔽了 blocked。"""
     return db.execute(
         select(UserBlock.id).where(
             UserBlock.blocker_id == blocker_id, UserBlock.blocked_id == blocked_id
@@ -73,6 +76,7 @@ def lock_users(db: Session, *user_ids: str) -> None:
 
 
 def _users_by_ids(db: Session, user_ids: set[str]) -> dict[str, User]:
+    """按用户 ID 批量加载用户，供序列化复用。"""
     if not user_ids:
         return {}
     rows = db.execute(select(User).where(User.id.in_(sorted(user_ids)))).scalars().all()
@@ -120,6 +124,7 @@ def serialize_friend(
     me_id: str,
     users: dict[str, User] | None = None,
 ) -> dict | None:
+    """序列化一条好友关系，关联用户缺失时返回 None。"""
     other_id = friendship.user_b_id if friendship.user_a_id == me_id else friendship.user_a_id
     if users is None:
         users = _users_by_ids(db, {other_id})
@@ -148,6 +153,7 @@ def serialize_block(
     block: UserBlock,
     users: dict[str, User] | None = None,
 ) -> dict | None:
+    """序列化一条屏蔽关系，关联用户缺失时返回 None。"""
     if users is None:
         users = _users_by_ids(db, {block.blocked_id})
     blocked = users.get(block.blocked_id)

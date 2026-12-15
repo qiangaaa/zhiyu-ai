@@ -17,6 +17,7 @@ USERS = f"{SCHEMA}.users" if SCHEMA else "users"
 
 
 def upgrade() -> None:
+    """执行升级迁移。"""
     op.create_table(
         "user_blocks",
         sa.Column("id", sa.String(36), primary_key=True),
@@ -33,6 +34,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """执行回滚迁移。"""
     op.drop_index("ix_user_blocks_blocked_id", table_name="user_blocks", schema=SCHEMA)
     op.drop_index("ix_user_blocks_blocker_id", table_name="user_blocks", schema=SCHEMA)
     op.drop_table("user_blocks", schema=SCHEMA)

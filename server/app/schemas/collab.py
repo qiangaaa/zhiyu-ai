@@ -26,6 +26,7 @@ class FriendRequestCreate(BaseModel):
     @field_validator("message")
     @classmethod
     def _clean_message(cls, value: str | None) -> str | None:
+        """去除好友申请附言首尾空白，空字符串转为 None。"""
         if value is None:
             return None
         cleaned = value.strip()

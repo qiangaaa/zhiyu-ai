@@ -9,12 +9,14 @@ ADMIN_USERS = f"{API}/admin/users"
 
 
 def _login(client, username: str, password: str) -> dict:
+    """登录测试账号并返回认证请求头。"""
     response = client.post(f"{API}/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['data']['access_token']}"}
 
 
 def _create_user(client, admin_headers, username: str, display_name: str, employee_no: str) -> dict:
+    """通过管理员接口创建测试用户并返回用户数据。"""
     response = client.post(ADMIN_USERS, json={
         "username": username, "display_name": display_name,
         "employee_no": employee_no, "password": "Init@12345",
@@ -24,15 +26,18 @@ def _create_user(client, admin_headers, username: str, display_name: str, employ
 
 
 def _admin_headers(client, seeded_admin) -> dict:
+    """以 seeded_admin 登录并返回认证请求头。"""
     return _login(client, seeded_admin["username"], seeded_admin["password"])
 
 
 def _db(client):
+    """取得当前测试客户端的数据库会话。"""
     gen = client.app.dependency_overrides[get_db]()
     return next(gen)
 
 
 def test_search_and_friend_request_lifecycle(client, seeded_admin):
+    """搜索、发送申请、接受与好友列表完整流程。"""
     admin = _admin_headers(client, seeded_admin)
     alice = _create_user(client, admin, "alice", "张三", "E1001")
     bob = _create_user(client, admin, "bob", "李四", "E1002")
@@ -99,6 +104,7 @@ def test_search_and_friend_request_lifecycle(client, seeded_admin):
 
 
 def test_reject_cancel_and_permissions(client, seeded_admin):
+    """拒绝、再次申请、撤回和越权校验。"""
     admin = _admin_headers(client, seeded_admin)
     _create_user(client, admin, "alice2", "王五", "E2001")
     carol = _create_user(client, admin, "carol", "赵六", "E2002")
@@ -136,6 +142,7 @@ def test_reject_cancel_and_permissions(client, seeded_admin):
 
 
 def test_search_excludes_disabled_and_system_accounts(client, seeded_admin):
+    """搜索排除停用账号和系统账号。"""
     admin = _admin_headers(client, seeded_admin)
     alice = _create_user(client, admin, "search_alice", "搜索甲", "E2101")
     alice_h = _login(client, "search_alice", "Init@12345")
@@ -162,6 +169,7 @@ def test_search_excludes_disabled_and_system_accounts(client, seeded_admin):
 
 
 def test_admin_delete_user_cleans_collab_relations(client, seeded_admin):
+    """管理员删除用户时清理协作关系表。"""
     admin = _admin_headers(client, seeded_admin)
     alice = _create_user(client, admin, "delrel_alice", "删关系甲", "E2201")
     bob = _create_user(client, admin, "delrel_bob", "删关系乙", "E2202")
@@ -194,6 +202,7 @@ def test_admin_delete_user_cleans_collab_relations(client, seeded_admin):
 
 
 def test_concurrent_duplicate_requests_only_one_pending(client, seeded_admin):
+    """并发重复申请只会产生一条 pending。"""
     from concurrent.futures import ThreadPoolExecutor
 
     admin = _admin_headers(client, seeded_admin)
@@ -202,6 +211,7 @@ def test_concurrent_duplicate_requests_only_one_pending(client, seeded_admin):
     alice_h = _login(client, "race_alice", "Init@12345")
 
     def send(_index: int):
+        """并发发送好友申请。"""
         return client.post(
             f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h,
         )
@@ -218,6 +228,7 @@ def test_concurrent_duplicate_requests_only_one_pending(client, seeded_admin):
 
 
 def test_concurrent_accept_returns_conflict(client, seeded_admin):
+    """并发接受同一申请只有一个成功。"""
     from concurrent.futures import ThreadPoolExecutor
 
     admin = _admin_headers(client, seeded_admin)
@@ -230,6 +241,7 @@ def test_concurrent_accept_returns_conflict(client, seeded_admin):
     request_id = sent.json()["data"]["id"]
 
     def accept(_index: int):
+        """并发接受好友申请。"""
         return client.post(f"{COLLAB}/friend-requests/{request_id}/accept", headers=bob_h)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -240,6 +252,7 @@ def test_concurrent_accept_returns_conflict(client, seeded_admin):
 
 
 def test_friend_request_daily_rate_limit(client, seeded_admin):
+    """好友申请达到每日 20 次后返回 429。"""
     admin = _admin_headers(client, seeded_admin)
     _create_user(client, admin, "limit_alice", "限流甲", "E2501")
     bob = _create_user(client, admin, "limit_bob", "限流乙", "E2502")

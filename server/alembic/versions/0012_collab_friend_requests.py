@@ -16,6 +16,7 @@ SCHEMA = settings.db_schema
 
 
 def upgrade() -> None:
+    """执行升级迁移。"""
     op.create_table(
         "friend_requests",
         sa.Column("id", sa.String(36), primary_key=True),
@@ -56,6 +57,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """执行回滚迁移。"""
     op.drop_index("ix_friendships_user_b_id", table_name="friendships", schema=SCHEMA)
     op.drop_index("ix_friendships_user_a_id", table_name="friendships", schema=SCHEMA)
     op.drop_table("friendships", schema=SCHEMA)
