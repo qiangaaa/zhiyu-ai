@@ -1,5 +1,5 @@
 export type Theme = "light" | "dark" | "system";
-export type LandingPage = "portal" | "studio" | "chat" | "admin";
+export type LandingPage = "studio" | "chat" | "admin";
 
 export interface User {
   id: string;
@@ -79,6 +79,18 @@ export interface ChatSession {
   message_count: number;
   last_active_at: string;
   created_at: string;
+  /** 置顶时间；为空表示未置顶。 */
+  pinned_at?: string | null;
+  /** 会话所属分组；为空表示未分组。 */
+  group_id?: string | null;
+}
+
+/** 通用对话的用户自定义分组。 */
+export interface ConversationGroup {
+  id: string;
+  name: string;
+  sort_order: number;
+  session_count?: number;
 }
 
 export interface MessageReferenceItem {

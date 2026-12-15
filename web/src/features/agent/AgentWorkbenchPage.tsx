@@ -66,7 +66,7 @@ export function AgentWorkbenchPage() {
     setExtra([]);
     setDraft("");
     setSelectedAgent("reimburse");
-    toast("已新建任务（演示数据）");
+    toast("已新建任务");
   };
 
   const allowWrite = (always: boolean) => {
@@ -76,7 +76,7 @@ export function AgentWorkbenchPage() {
     setArtifacts((prev) => prev.map((item) => (
       item.id === "f1" ? { ...item, status: "done", meta: "已生成 · 等待下载" } : item
     )));
-    toast(always ? "已允许本任务内的写入操作（演示数据）" : "已允许写入，汇总表已生成（演示数据）");
+    toast(always ? "已允许本任务内的写入操作" : "已允许写入，汇总表已生成");
   };
 
   const denyWrite = () => {
@@ -84,12 +84,12 @@ export function AgentWorkbenchPage() {
     setArtifacts((prev) => prev.map((item) => (
       item.id === "f1" ? { ...item, status: "cancelled", meta: "未写入" } : item
     )));
-    toast("已拒绝写入，Agent 保留核对结果（演示数据）");
+    toast("已拒绝写入，Agent 保留核对结果");
   };
 
   const stopTask = () => {
     setTaskStatus("stopped");
-    toast("已停止当前任务（演示数据）");
+    toast("已停止当前任务");
   };
 
   const sendMessage = () => {
@@ -99,7 +99,7 @@ export function AgentWorkbenchPage() {
     setExtra((prev) => [
       ...prev,
       { kind: "user", id: `local-u-${Date.now()}`, time, text },
-      { kind: "assistant", id: `local-a-${Date.now() + 1}`, time, text: "收到补充说明，我会按这个要求继续核对并更新汇总表（演示数据）。" },
+      { kind: "assistant", id: `local-a-${Date.now() + 1}`, time, text: "收到补充说明，我会按这个要求继续核对并更新汇总表。" },
     ]);
     setDraft("");
   };
@@ -116,7 +116,7 @@ export function AgentWorkbenchPage() {
   };
 
   const downloadRunner = (target: string) => {
-    toast(`已从当前服务器开始下载 ${target} Runner 安装包（演示数据）`);
+    toast(`已从当前服务器开始下载 ${target} Runner 安装包`);
   };
 
   const completedSteps = approval === "allowed" ? 4 : 2;
@@ -142,7 +142,7 @@ export function AgentWorkbenchPage() {
           />
           <span className={cn("ag-device-status", device?.online && "on")}>{device?.online ? "在线" : "离线"}</span>
         </label>
-        <Button variant="ghost" onClick={() => toast("任务历史将在后端接入后开放（演示）")}>
+        <Button variant="ghost" onClick={() => toast("任务历史将在后端接入后开放")}>
           <Icon name="clock" size="sm" />任务历史
         </Button>
         <button type="button" className="ag-install-btn" onClick={() => setSetupOpen(true)}>
@@ -161,7 +161,7 @@ export function AgentWorkbenchPage() {
               key={agent.id}
               onClick={() => {
                 if (agent.id !== "reimburse") {
-                  toast("演示数据：仅差旅报销助手有进行中任务");
+                  toast("当前仅有差旅报销助手有进行中任务");
                   return;
                 }
                 setSelectedAgent(agent.id);
@@ -182,10 +182,10 @@ export function AgentWorkbenchPage() {
               <button type="button" className="ag-recent active" onClick={() => toast("当前任务：10 月差旅报销核对")}>
                 <span className="ag-dot" />10 月差旅报销核对<span>进行中</span>
               </button>
-              <button type="button" className="ag-recent" onClick={() => toast("任务历史将在后端接入后开放（演示）")}>
+              <button type="button" className="ag-recent" onClick={() => toast("任务历史将在后端接入后开放")}>
                 <span className="ag-dot green" />Q3 发票汇总<span>已完成</span>
               </button>
-              <button type="button" className="ag-recent" onClick={() => toast("任务历史将在后端接入后开放（演示）")}>
+              <button type="button" className="ag-recent" onClick={() => toast("任务历史将在后端接入后开放")}>
                 <span className="ag-dot green" />员工手册问答<span>已完成</span>
               </button>
             </>
@@ -212,7 +212,7 @@ export function AgentWorkbenchPage() {
               会话和本地文件只属于当前设备。切换到其他设备不会继承会话历史，也不能操作另一台电脑中的文件。
               当前设备的作业能力：{device?.online ? "在线" : "离线"}。
             </p>
-            <div className="ag-device-empty-hint">回到「办公室 Windows 11」可查看该设备的演示会话</div>
+            <div className="ag-device-empty-hint">回到「办公室 Windows 11」可查看该设备的会话</div>
           </section>
         )}
 
@@ -295,17 +295,17 @@ export function AgentWorkbenchPage() {
             )}
             {approval === "allowed" && (
               <div className="ag-result-note ok">
-                <Icon name="check" size="sm" /> 已允许写入：<b>财务/10月差旅汇总.xlsx</b> 已生成（演示数据）。
+                <Icon name="check" size="sm" /> 已允许写入：<b>财务/10月差旅汇总.xlsx</b> 已生成。
               </div>
             )}
             {approval === "denied" && (
               <div className="ag-result-note">
-                <Icon name="shield" size="sm" /> 已拒绝写入；Agent 保留核对结果，未修改任何文件（演示数据）。
+                <Icon name="shield" size="sm" /> 已拒绝写入；Agent 保留核对结果，未修改任何文件。
               </div>
             )}
             {taskStatus === "stopped" && (
               <div className="ag-result-note">
-                <Icon name="clock" size="sm" /> 任务已停止；未执行的步骤不会继续（演示数据）。
+                <Icon name="clock" size="sm" /> 任务已停止；未执行的步骤不会继续。
               </div>
             )}
             <div ref={endRef} />
@@ -352,7 +352,7 @@ export function AgentWorkbenchPage() {
                 <Icon name="plus" size="sm" />添加知识库
               </button>
             </div>
-            <div className="ag-hint">当前为前端演示数据；Agent 运行时、工具执行和文件写入将在后端接入后生效。</div>
+            <div className="ag-hint">Agent 运行时、工具执行和文件写入将在后端接入后生效。</div>
           </div>
         </section>
 
@@ -371,7 +371,7 @@ export function AgentWorkbenchPage() {
                 </span>
               </div>
             ))}
-            <button type="button" className="ag-link" onClick={() => toast("打开工作目录将在后端接入后开放（演示）")}>打开工作目录 →</button>
+            <button type="button" className="ag-link" onClick={() => toast("打开工作目录将在后端接入后开放")}>打开工作目录 →</button>
           </div>
 
           <div className="ag-card ag-stage">
@@ -399,7 +399,7 @@ export function AgentWorkbenchPage() {
               <span>{approval === "allowed" ? "已允许写入" : approval === "denied" ? "用户拒绝" : taskStatus === "stopped" ? "任务已停止" : "等待确认"}</span>
               <time>{approval === "pending" ? "—" : "20:09"}</time>
             </div>
-            <button type="button" className="ag-link" onClick={() => toast("完整审计记录将在后端接入后开放（演示）")}>查看完整审计记录 →</button>
+            <button type="button" className="ag-link" onClick={() => toast("完整审计记录将在后端接入后开放")}>查看完整审计记录 →</button>
           </div>
         </aside>
       </div>
@@ -468,7 +468,7 @@ export function AgentWorkbenchPage() {
             <div className="ag-setup-pair">
               <span>本次配对码</span><code>ZY-7K2P</code>
               <span>10 分钟内有效，仅用于绑定本设备</span>
-              <button type="button" className="ag-link" onClick={() => toast("已刷新配对码（演示数据）")}>刷新</button>
+              <button type="button" className="ag-link" onClick={() => toast("已刷新配对码")}>刷新</button>
             </div>
             <div className="ag-setup-steps">
               <div><b>1</b>点击对应系统下载安装包</div>

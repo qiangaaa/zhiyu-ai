@@ -686,7 +686,7 @@ export function CollabPage() {
                     rows={2}
                   />
                   <div className="collab-composer-tools">
-                    <button type="button" className="collab-tool-btn" title="发送文件" onClick={() => toast("文件消息将在后端接入后开放（演示）")}>
+                    <button type="button" className="collab-tool-btn" title="发送文件" onClick={() => toast("文件消息将在后端接入后开放")}>
                       <Icon name="file" size="sm" />
                     </button>
                     <button type="button" className="collab-tool-btn" title="分享知识库" onClick={() => navigate("/studio/kb")}>

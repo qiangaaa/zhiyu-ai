@@ -1,0 +1,1185 @@
+/*
+ * 个人工坊工作台（/studio）主区样式。
+ * 仅作用于 WorkshopShell 内容区内的 .workshop-home；组件类统一使用 .wh- 前缀，
+ * 避免与外壳 .ws-*、旧版首页 .intro-hero/.stat-grid 等样式冲突。
+ *
+ * 星夜主题下本页卡片固定为浅色，不跟随 html.dark 切换；因此在本页作用域内
+ * 将全局主题变量重置为设计稿的浅色值（--brand/--ink/--line-soft/--success 等），
+ * 既复用现有全局变量命名，又防止深色主题把浅色卡片文字反色。
+ */
+
+.workshop-home {
+  --brand: #3b5bfd;
+  --brand-dark: #2745e8;
+  --brand-light: #eef2ff;
+  --ink: #17203a;
+  --muted: #667085;
+  --faint: #98a2b3;
+  --line-soft: #f0f2f8;
+  --success: #0f8d65;
+  --success-bg: #eafaf3;
+  --warning: #b7750e;
+  --warning-bg: #fff5e6;
+  --surface: #f8f9fc;
+
+  /* 设计稿中全局变量未覆盖的强调色。 */
+  --wh-violet: #7a5af8;
+  --wh-violet-soft: #f2eeff;
+  --wh-mint: #16b981;
+  --wh-mint-soft: #eafaf3;
+  --wh-amber: #e59a1a;
+  --wh-amber-border: #f9e8cf;
+
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  color: var(--ink);
+  font-size: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.workshop-home::-webkit-scrollbar {
+  width: 10px;
+}
+
+.workshop-home::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.workshop-home::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: padding-box;
+}
+
+.workshop-home::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+  background-clip: padding-box;
+}
+
+/* 键盘焦点：深色背景与浅色卡片上都可见的浅蓝描边。 */
+.workshop-home button:focus-visible {
+  outline: 2px solid #8ea3ff;
+  outline-offset: 2px;
+}
+
+.workshop-home .wh-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 38px 30px;
+}
+
+/* ── 页头：问候 + 日期 + 主操作 ─────────────────────────── */
+.workshop-home .wh-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+.workshop-home .wh-head-copy {
+  min-width: 0;
+}
+
+.workshop-home .wh-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: #a8b9ff;
+}
+
+.workshop-home .wh-kicker::before {
+  content: "";
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: #8ea3ff;
+}
+
+.workshop-home .wh-head h1 {
+  margin: 0 0 5px;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.5px;
+  color: #fff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+  overflow-wrap: anywhere;
+}
+
+.workshop-home .wh-head p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.workshop-home .wh-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-bottom: 2px;
+}
+
+/* ── 按钮 ─────────────────────────────────────────────── */
+.workshop-home .wh-btn {
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: transform 0.15s, box-shadow 0.15s, background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.workshop-home .wh-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.workshop-home .wh-btn.primary {
+  color: #fff;
+  background: linear-gradient(135deg, #506fff 0%, #3351f2 100%);
+  box-shadow: 0 9px 20px rgba(45, 77, 255, 0.28);
+}
+
+.workshop-home .wh-btn.primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px rgba(45, 77, 255, 0.34);
+}
+
+/* 星夜背景上的次要按钮：半透明玻璃质感。 */
+.workshop-home .wh-btn.ghost {
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: none;
+  backdrop-filter: blur(10px);
+}
+
+.workshop-home .wh-btn.ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.workshop-home .wh-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* 浅色卡片内的次要按钮恢复白底深字，保证对比度。 */
+.workshop-home .wh-continue .wh-btn.ghost {
+  color: #47546d;
+  background: #fff;
+  border-color: #e2e7f3;
+  box-shadow: 0 3px 10px rgba(28, 44, 90, 0.05);
+  backdrop-filter: none;
+}
+
+.workshop-home .wh-continue .wh-btn.ghost:hover:not(:disabled) {
+  background: #f8faff;
+  border-color: #d4ddf5;
+}
+
+/* ── 继续上次 ─────────────────────────────────────────── */
+.workshop-home .wh-continue {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 16px;
+  margin-bottom: 19px;
+  border-radius: 18px;
+  background: linear-gradient(118deg, rgba(255, 255, 255, 0.97), rgba(245, 248, 255, 0.93));
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28), inset 0 1px 0 #fff;
+  backdrop-filter: blur(18px);
+}
+
+.workshop-home .wh-continue::before {
+  content: "";
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  right: -110px;
+  top: -180px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(94, 119, 255, 0.17), transparent 68%);
+  pointer-events: none;
+}
+
+.workshop-home .wh-continue::after {
+  content: "";
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  right: 70px;
+  bottom: -170px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 197, 148, 0.09), transparent 68%);
+  pointer-events: none;
+}
+
+.workshop-home .wh-continue-ico {
+  position: relative;
+  z-index: 1;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(135deg, #5b7cff, #2e4dff);
+  box-shadow: 0 10px 22px rgba(46, 77, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.workshop-home .wh-continue-ico .icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* 加载失败时用琥珀色图标区分状态。 */
+.workshop-home .wh-continue-error .wh-continue-ico {
+  background: linear-gradient(135deg, #ffbd5c, #f29a1f);
+  box-shadow: 0 10px 22px rgba(229, 154, 26, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.workshop-home .wh-continue-copy {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+}
+
+.workshop-home .wh-continue-kicker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: #7d88a1;
+}
+
+.workshop-home .wh-continue-kicker .icon {
+  width: 12px;
+  height: 12px;
+  color: #5b73f5;
+}
+
+.workshop-home .wh-continue-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.workshop-home .wh-continue-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.2px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* 错误态 / 空态引导没有标题行包裹，标题与上方小标之间留出间距。 */
+.workshop-home .wh-continue-copy > .wh-continue-title {
+  margin-top: 4px;
+}
+
+.workshop-home .wh-continue-desc {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #7c879a;
+}
+
+.workshop-home .wh-continue-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.workshop-home .wh-sep {
+  color: #cfd5e0;
+}
+
+.workshop-home .wh-continue-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--warning-bg);
+  border: 1px solid var(--wh-amber-border);
+  color: var(--warning);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.workshop-home .wh-continue-hint .icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.workshop-home .wh-continue-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* 加载骨架：仅在数据返回前占位，不做大幅位移动画。 */
+.workshop-home .wh-skeleton {
+  border-radius: 7px;
+  background: linear-gradient(90deg, #eef1f7 25%, #f7f9fc 37%, #eef1f7 63%);
+  background-size: 400% 100%;
+  animation: wh-shimmer 1.5s ease infinite;
+}
+
+.workshop-home .wh-skeleton-title {
+  width: min(240px, 45%);
+  height: 16px;
+  margin-top: 8px;
+}
+
+.workshop-home .wh-skeleton-line {
+  width: min(360px, 65%);
+  height: 10px;
+  margin-top: 10px;
+}
+
+@keyframes wh-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* ── 标签 ─────────────────────────────────────────────── */
+.workshop-home .wh-tag {
+  display: inline-block;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.workshop-home .wh-tag.green {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: #d3f2e5;
+}
+
+.workshop-home .wh-tag.blue {
+  color: #4a5ed6;
+  background: var(--brand-light);
+  border-color: #e2e9ff;
+}
+
+.workshop-home .wh-tag.amber {
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-color: var(--wh-amber-border);
+}
+
+.workshop-home .wh-tag.violet {
+  color: #6d54e8;
+  background: #f5f2ff;
+  border-color: #eae4ff;
+}
+
+.workshop-home .wh-tag.muted {
+  color: #8a94a7;
+  background: #f5f7fa;
+  border-color: #edf0f5;
+}
+
+/* ── 工作模块标题行 ───────────────────────────────────── */
+.workshop-home .wh-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 11px;
+}
+
+.workshop-home .wh-section-head h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: #fff;
+}
+
+.workshop-home .wh-section-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.workshop-home .wh-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 195, 94, 0.26);
+  background: rgba(255, 195, 94, 0.12);
+  color: #ffd18a;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.workshop-home .wh-retry:hover {
+  background: rgba(255, 195, 94, 0.2);
+  border-color: rgba(255, 195, 94, 0.4);
+}
+
+.workshop-home .wh-retry .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── 模块卡片 ─────────────────────────────────────────── */
+.workshop-home .wh-module-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.workshop-home .wh-module-card {
+  position: relative;
+  overflow: hidden;
+  padding: 14px 15px 12px;
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(16px);
+  transition: transform 0.16s, box-shadow 0.16s, border-color 0.16s, background 0.16s;
+}
+
+.workshop-home .wh-module-card:hover {
+  transform: translateY(-2px);
+  background: #fff;
+  border-color: rgba(170, 186, 255, 0.55);
+  box-shadow: 0 22px 46px rgba(0, 0, 0, 0.3);
+}
+
+.workshop-home .wh-module-card::before {
+  content: "";
+  position: absolute;
+  width: 180px;
+  height: 180px;
+  right: -90px;
+  top: -110px;
+  border-radius: 50%;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.workshop-home .wh-module-card.studio::before {
+  background: radial-gradient(circle, rgba(59, 91, 253, 0.11), transparent 68%);
+}
+
+.workshop-home .wh-module-card.kb::before {
+  background: radial-gradient(circle, rgba(22, 185, 129, 0.11), transparent 68%);
+}
+
+.workshop-home .wh-module-card.collab::before {
+  background: radial-gradient(circle, rgba(122, 90, 248, 0.1), transparent 68%);
+}
+
+.workshop-home .wh-module-card.agent::before {
+  background: radial-gradient(circle, rgba(229, 154, 26, 0.11), transparent 68%);
+}
+
+.workshop-home .wh-module-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.workshop-home .wh-module-ico {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+}
+
+.workshop-home .wh-module-ico .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.workshop-home .wh-module-card.studio .wh-module-ico {
+  color: #3f5ef6;
+  background: var(--brand-light);
+}
+
+.workshop-home .wh-module-card.kb .wh-module-ico {
+  color: #0fa774;
+  background: var(--wh-mint-soft);
+}
+
+.workshop-home .wh-module-card.collab .wh-module-ico {
+  color: var(--wh-violet);
+  background: var(--wh-violet-soft);
+}
+
+.workshop-home .wh-module-card.agent .wh-module-ico {
+  color: #d98a12;
+  background: var(--warning-bg);
+}
+
+.workshop-home .wh-module-title-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.workshop-home .wh-module-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workshop-home .wh-module-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.1px;
+  color: var(--ink);
+}
+
+.workshop-home .wh-module-desc {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #8b95a8;
+}
+
+.workshop-home .wh-module-arrow {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: #a8b0bf;
+  background: #f7f8fc;
+  transition: background 0.16s, color 0.16s, transform 0.16s;
+}
+
+.workshop-home .wh-module-arrow .icon {
+  width: 14px;
+  height: 14px;
+  /* 图标库没有 arrow-up-right：用右箭头逆时针旋转 45° 得到「↗」进入图标。 */
+  transform: rotate(-45deg);
+}
+
+.workshop-home .wh-module-arrow:hover,
+.workshop-home .wh-module-card:hover .wh-module-arrow {
+  color: var(--brand);
+  background: var(--brand-light);
+}
+
+.workshop-home .wh-module-card:hover .wh-module-arrow {
+  transform: translateX(1px);
+}
+
+.workshop-home .wh-module-stats {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 11px;
+}
+
+.workshop-home .wh-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid #eef1f7;
+  background: #f7f8fc;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #7c879a;
+  white-space: nowrap;
+}
+
+.workshop-home .wh-stat b {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  color: var(--ink);
+}
+
+.workshop-home .wh-module-card.agent .wh-stat b {
+  color: var(--warning);
+}
+
+.workshop-home .wh-module-recent {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+}
+
+.workshop-home .wh-recent-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.workshop-home .wh-module-card.studio .wh-recent-dot {
+  background: #5b73f5;
+}
+
+.workshop-home .wh-module-card.kb .wh-recent-dot {
+  background: var(--wh-mint);
+}
+
+.workshop-home .wh-module-card.collab .wh-recent-dot {
+  background: var(--wh-violet);
+}
+
+.workshop-home .wh-module-card.agent .wh-recent-dot {
+  background: var(--wh-amber);
+}
+
+.workshop-home .wh-recent-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #5c677b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workshop-home .wh-module-recent.is-empty .wh-recent-text {
+  color: var(--faint);
+}
+
+.workshop-home .wh-module-recent .wh-tag {
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  font-size: 9.5px;
+  line-height: 17px;
+}
+
+.workshop-home .wh-module-foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid #f1f3f8;
+}
+
+.workshop-home .wh-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--brand);
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.workshop-home .wh-link-btn .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s;
+}
+
+.workshop-home .wh-link-btn:hover {
+  color: var(--brand-dark);
+}
+
+.workshop-home .wh-link-btn:hover .icon {
+  transform: translateX(2px);
+}
+
+.workshop-home .wh-link-btn.muted {
+  color: #8a94a7;
+  font-weight: 500;
+}
+
+.workshop-home .wh-link-btn.muted:hover {
+  color: #34425f;
+}
+
+.workshop-home .wh-link-btn.muted:hover .icon {
+  transform: none;
+}
+
+.workshop-home .wh-spacer {
+  flex: 1;
+}
+
+.workshop-home .wh-mini-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: #ff9f43;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* ── 待办事项 + 最近动态 ──────────────────────────────── */
+.workshop-home .wh-bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.workshop-home .wh-panel {
+  min-width: 0;
+  padding: 13px 14px 11px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(16px);
+}
+
+.workshop-home .wh-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.workshop-home .wh-panel-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.workshop-home .wh-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--brand-light);
+  color: var(--brand);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.workshop-home .wh-panel-more {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  color: #8a94a7;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.workshop-home .wh-panel-more .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.workshop-home .wh-panel-more:hover {
+  color: var(--brand);
+}
+
+.workshop-home .wh-panel-note {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.workshop-home .wh-panel-empty {
+  padding: 10px 6px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--faint);
+}
+
+.workshop-home .wh-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.workshop-home .wh-todo-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 6px;
+  border-radius: 9px;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.workshop-home .wh-todo-row:hover {
+  background: var(--surface);
+}
+
+.workshop-home .wh-todo-ico {
+  width: 29px;
+  height: 29px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.workshop-home .wh-todo-ico .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.workshop-home .wh-todo-ico.collab {
+  color: var(--wh-violet);
+  background: var(--wh-violet-soft);
+}
+
+.workshop-home .wh-todo-ico.agent {
+  color: #d98a12;
+  background: var(--warning-bg);
+}
+
+.workshop-home .wh-todo-copy {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.workshop-home .wh-todo-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.workshop-home .wh-todo-title .wh-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 9px;
+  line-height: 16px;
+}
+
+.workshop-home .wh-todo-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #8b95a8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workshop-home .wh-todo-arrow {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #b5bdc9;
+}
+
+.workshop-home .wh-todo-arrow .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.workshop-home .wh-activity-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.workshop-home .wh-activity-row {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 5px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.workshop-home .wh-activity-row:hover {
+  background: var(--surface);
+}
+
+.workshop-home .wh-activity-dot {
+  position: relative;
+  z-index: 1;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #c9d2e2;
+}
+
+/* 时间线竖线连接相邻动态；最后一条不画线。 */
+.workshop-home .wh-activity-row::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 14px;
+  bottom: -6px;
+  width: 1px;
+  background: var(--line-soft);
+}
+
+.workshop-home .wh-activity-row:last-child::before {
+  display: none;
+}
+
+.workshop-home .wh-activity-row.app .wh-activity-dot {
+  background: #5b73f5;
+}
+
+.workshop-home .wh-activity-row.kb .wh-activity-dot {
+  background: var(--wh-mint);
+}
+
+.workshop-home .wh-activity-row.collab .wh-activity-dot {
+  background: #8b6ff5;
+}
+
+.workshop-home .wh-activity-row.agent .wh-activity-dot {
+  background: var(--wh-amber);
+}
+
+.workshop-home .wh-activity-copy {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.workshop-home .wh-activity-copy b {
+  color: #344054;
+  font-weight: 600;
+}
+
+.workshop-home .wh-activity-time {
+  flex: none;
+  margin-top: 1px;
+  font-size: 10px;
+  color: #a4adbc;
+  white-space: nowrap;
+}
+
+/* ── 响应式 ───────────────────────────────────────────── */
+@media (max-width: 1360px) {
+  .workshop-home .wh-inner {
+    padding: 22px 28px 28px;
+  }
+
+  .workshop-home .wh-head h1 {
+    font-size: 21px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .workshop-home .wh-continue {
+    flex-wrap: wrap;
+  }
+
+  .workshop-home .wh-continue-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 900px) {
+  .workshop-home .wh-inner {
+    padding: 20px 20px 26px;
+  }
+
+  .workshop-home .wh-module-grid,
+  .workshop-home .wh-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .workshop-home .wh-head {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .workshop-home .wh-inner {
+    padding: 18px 16px 24px;
+  }
+
+  .workshop-home .wh-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .workshop-home .wh-head-actions {
+    flex-wrap: wrap;
+    padding-bottom: 0;
+  }
+
+  .workshop-home .wh-head h1 {
+    font-size: 21px;
+  }
+
+  .workshop-home .wh-continue {
+    align-items: flex-start;
+    gap: 11px;
+    padding: 13px;
+  }
+
+  .workshop-home .wh-continue-ico {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+  }
+
+  .workshop-home .wh-continue-ico .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .workshop-home .wh-continue-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .workshop-home .wh-section-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .workshop-home .wh-module-card {
+    padding: 13px 13px 11px;
+  }
+
+  .workshop-home .wh-panel {
+    padding: 12px 12px 10px;
+  }
+
+  .workshop-home .wh-panel-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* 尊重系统「减少动态效果」设置：关闭悬停位移、过渡与骨架闪烁。 */
+@media (prefers-reduced-motion: reduce) {
+  .workshop-home .wh-btn,
+  .workshop-home .wh-module-card,
+  .workshop-home .wh-module-arrow,
+  .workshop-home .wh-link-btn .icon,
+  .workshop-home .wh-retry,
+  .workshop-home .wh-todo-row,
+  .workshop-home .wh-activity-row,
+  .workshop-home .wh-panel-more {
+    transition: none;
+  }
+
+  .workshop-home .wh-module-card:hover,
+  .workshop-home .wh-btn.primary:hover:not(:disabled),
+  .workshop-home .wh-module-card:hover .wh-module-arrow {
+    transform: none;
+  }
+
+  .workshop-home .wh-skeleton {
+    animation: none;
+  }
+}

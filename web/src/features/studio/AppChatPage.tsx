@@ -1,109 +1,438 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { MarkdownText } from "@/components/common/MarkdownText";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { useSSE } from "@/hooks/useSSE";
-import { assistantApi, sessionApi } from "@/lib/api";
-import type { Assistant, ChatMessage, ChatSession, MessageReferenceItem, SseEvent } from "@/types";
+import { assistantApi, kbApi, modelApi, sessionApi } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import type {
+  AiModel,
+  Assistant,
+  ChatMessage,
+  ChatSession,
+  KnowledgeBase,
+  MessageReferenceItem,
+  SseEvent,
+} from "@/types";
+import "./app-chat.css";
 
-/** 应用会话页：顶部「查看历史记录」可切换旧会话，恢复记忆。 */
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 悬浮菜单尺寸（与 app-chat.css 中 .ac-menu 一致），用于计算展开坐标，避免被视口裁切。 */
+const MENU_WIDTH = 136;
+const MENU_HEIGHT = 84;
+
+type SessionGroupKey = "today" | "yesterday" | "earlier";
+
+interface SessionGroup {
+  key: SessionGroupKey;
+  label: string;
+  items: ChatSession[];
+}
+
+interface MenuState {
+  session: ChatSession;
+  top: number;
+  left: number;
+}
+
+/** 取某个时间所在自然日的零点，用于按“今天/昨天/更早”判断。 */
+function startOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+/** 会话活跃时间；个别历史数据缺 last_active_at 时回退到创建时间。 */
+function sessionTime(session: ChatSession): string {
+  return session.last_active_at || session.created_at;
+}
+
+/** 会话时间戳（毫秒）；无法解析时返回 0，保证排序与分组不产生 NaN。 */
+function sessionTimestamp(session: ChatSession): number {
+  const value = Date.parse(sessionTime(session));
+  return Number.isNaN(value) ? 0 : value;
+}
+
+/** 按最近活跃时间倒序复制会话列表，不直接改动接口返回数组。 */
+function sortSessions(sessions: ChatSession[]): ChatSession[] {
+  return [...sessions].sort((a, b) => sessionTimestamp(b) - sessionTimestamp(a));
+}
+
+/** 会话距离“今天”的自然日差：今天为 0、昨天为 1，更早为正数；未来时间按今天处理。 */
+function dayDiff(date: Date, now: Date): number {
+  return Math.max(0, Math.round((startOfDay(now).getTime() - startOfDay(date).getTime()) / DAY_MS));
+}
+
+/** 历史列表里的短时间：今天/昨天显示时刻，更早显示日期；非法时间返回空串。 */
+function formatSessionTime(value: string, now: Date = new Date()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const diff = dayDiff(date, now);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  if (diff === 0) return `今天 ${hours}:${minutes}`;
+  if (diff === 1) return `昨天 ${hours}:${minutes}`;
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日`;
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+/** 把已排序的会话按最近活跃分为今天/昨天/更早三组；只返回非空分组，顺序固定。 */
+function groupSessions(sessions: ChatSession[], now: Date = new Date()): SessionGroup[] {
+  const groups: SessionGroup[] = [
+    { key: "today", label: "今天", items: [] },
+    { key: "yesterday", label: "昨天", items: [] },
+    { key: "earlier", label: "更早", items: [] },
+  ];
+  for (const session of sessions) {
+    const time = Date.parse(sessionTime(session));
+    if (Number.isNaN(time)) {
+      groups[2].items.push(session);
+      continue;
+    }
+    const diff = dayDiff(new Date(time), now);
+    if (diff === 0) groups[0].items.push(session);
+    else if (diff === 1) groups[1].items.push(session);
+    else groups[2].items.push(session);
+  }
+  return groups.filter((group) => group.items.length > 0);
+}
+
+/** 模型摘要：优先用模型展示名，找不到时退化模型 ID；未绑定模型时显示“默认模型”。 */
+function modelLabel(assistant: Assistant | null, modelNames: Record<string, string>): string {
+  const modelId = assistant?.model_id?.trim();
+  if (!modelId) return "默认模型";
+  return modelNames[modelId] ?? modelId;
+}
+
+/** 把应用绑定的知识库 ID 映射为名称；已不存在的知识库用占位文案代替。 */
+function resolveKbNames(assistant: Assistant | null, kbNames: Record<string, string>): string[] {
+  return (assistant?.kb_ids ?? []).map((kbId) => kbNames[kbId] ?? "已删除知识库");
+}
+
+/** 引用来源标签：流式与落库消息共用，按 [序号] 文件名 · 第 N 页 展示；缺省/空数组时不渲染。 */
+function SourceChips({ references }: { references?: MessageReferenceItem[] | null }) {
+  if (!references || references.length === 0) return null;
+  return (
+    <div className="ac-refs">
+      <span className="ac-refs-label">参考来源</span>
+      {references.map((ref, index) => (
+        <span
+          className="ac-ref"
+          key={`${ref.id || "ref"}-${index}`}
+          title={`${ref.filename || "内部资料"}${ref.page_no ? ` · 第 ${ref.page_no} 页` : ""}${ref.snippet ? `\n${ref.snippet}` : ""}`}
+        >
+          <span className="ac-ref-no">[{ref.index ?? index + 1}]</span>
+          <Icon name="file" size="sm" />
+          <span className="ac-ref-name">{ref.filename || "内部资料"}</span>
+          {ref.page_no ? <span className="ac-ref-page">· 第 {ref.page_no} 页</span> : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 应用对话页：在 WorkshopShell 主区内渲染「应用历史列（深色玻璃）+ 对话面板（浅色）」。
+ * 仅使用已有的 assistantApi / sessionApi / kbApi：支持新建/打开/改名/删除会话、流式、引用、停止与失败重试；
+ * 不提供置顶/分组/批量/fork 等通用对话专属能力。
+ */
 export function AppChatPage() {
-  const { id } = useParams();
+  const { id } = useParams<{ id: string }>();
+  const appId = id ?? "";
   const navigate = useNavigate();
   const toast = useToast();
   const { start, abort, streaming } = useSSE();
-  const endRef = useRef<HTMLDivElement>(null);
+
   const threadRef = useRef<HTMLDivElement>(null);
-  // B3 配套：只在用户已接近底部时自动贴底，否则上翻查看历史会被不断拉回。
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  // B3：只在用户已接近底部时自动贴底，向上查看历史时不被新消息拉回。
   const stickRef = useRef(true);
+  // 流式内容/引用累积放 ref，避免 onEvent 闭包拿到旧 state 导致内容丢失。
+  const textRef = useRef("");
+  const refsRef = useRef<MessageReferenceItem[]>([]);
+  // 当前流归属的会话；切换或删除会话后据此丢弃迟到的流事件。
+  const streamSessionRef = useRef<string | null>(null);
+  // 消息请求序号；快速切换会话时只接受最后一次响应。
+  const messagesReqRef = useRef(0);
+  // 初始加载序号；路由切换或重复加载时丢弃过期响应。
+  const loadTokenRef = useRef(0);
+  // 防止“新对话”被连续点击时重复创建。
+  const creatingRef = useRef(false);
 
   const [assistant, setAssistant] = useState<Assistant | null>(null);
+  const [kbNames, setKbNames] = useState<Record<string, string>>({});
+  /** 模型 ID 到展示名的映射；模型接口失败时退回显示模型 ID。 */
+  const [modelNames, setModelNames] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [current, setCurrent] = useState<ChatSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState("");
   const [streamText, setStreamText] = useState("");
   const [streamRefs, setStreamRefs] = useState<MessageReferenceItem[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
-  // 失败后保留刚才的问题，供「重试」按钮重发（docs/12 §D8）。
+  // 失败后保留刚才的问题，供「重试刚才的问题」重发（docs/12 §D8、C4）。
   const [failed, setFailed] = useState<string | null>(null);
-  // ref 累积，避免 onEvent 闭包拿到旧 state（stale closure）导致回答丢失。
-  const textRef = useRef("");
-  const refsRef = useRef<MessageReferenceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  // 切换/打开会话时单独标记消息加载中，避免先闪一下空态再出现消息。
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  // 窄屏下历史列收为抽屉时的开关。
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameError, setRenameError] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadSessions = useCallback(async () => {
-    if (!id) return;
-    try { setSessions(await sessionApi.list(id)); }
-    catch (error) { toast(error instanceof Error ? error.message : "加载历史失败"); }
-  }, [id, toast]);
+  const isPublished = assistant?.status === "published";
+  const isDraft = assistant !== null && !isPublished;
+  const appName = assistant?.name || "应用对话";
+  const modelName = modelLabel(assistant, modelNames);
+  const kbList = resolveKbNames(assistant, kbNames);
+  const kbSummary = kbList.length > 0 ? kbList.join("、") : "未绑定";
+  const headerMeta = !assistant
+    ? loadError
+      ? "应用信息加载失败"
+      : "正在加载应用信息…"
+    : `模型：${modelName} · 知识库：${kbSummary}`;
+  const sideMeta = !assistant
+    ? loadError
+      ? "应用信息不可用"
+      : "正在加载应用…"
+    : `${modelName} · ${kbList.length > 0 ? kbSummary : "未绑定知识库"}`;
+  let composerPlaceholder = "给应用发送消息…";
+  let composerHint = "由应用配置驱动 · 模型与知识库由应用决定";
+  if (loadError) {
+    composerPlaceholder = "应用信息加载失败，暂时无法发送消息";
+    composerHint = "请重试加载或返回工作室";
+  } else if (isDraft) {
+    composerPlaceholder = "应用发布后才能发送消息";
+    composerHint = "应用发布后才能发送消息";
+  } else if (!assistant) {
+    composerPlaceholder = "正在加载应用…";
+    composerHint = "正在加载应用配置…";
+  }
 
-  useEffect(() => {
-    if (!id) return;
-    assistantApi.get(id)
-      .then(setAssistant)
-      .catch((error: unknown) => toast(error instanceof Error ? error.message : "加载应用失败"));
-    void loadSessions();
-  }, [id, toast, loadSessions]);
+  /** 历史会话先按标题搜索（前端过滤），再按最近活跃时间分组。 */
+  const groupedSessions = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    const visible = keyword
+      ? sessions.filter((session) => (session.title || "新对话").toLowerCase().includes(keyword))
+      : sessions;
+    return groupSessions(visible);
+  }, [sessions, search]);
 
-  useEffect(() => {
-    if (stickRef.current) endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamText]);
+  /** 清空流式临时态（文本、引用、失败提示）并断开当前请求；切换/新建/删除会话前调用。 */
+  const resetStream = useCallback(() => {
+    streamSessionRef.current = null;
+    abort();
+    textRef.current = "";
+    refsRef.current = [];
+    setStreamText("");
+    setStreamRefs([]);
+    setFailed(null);
+    setLoadingMessages(false);
+  }, [abort]);
 
-  // 用户手动滚动时更新「是否贴底」：距底 80px 内算在底部。
-  const onThreadScroll = () => {
-    const el = threadRef.current;
-    if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
-
-  const openSession = async (session: ChatSession) => {
-    setCurrent(session);
-    setShowHistory(false);
-    try { setMessages(await sessionApi.messages(session.id)); }
-    catch (error) { toast(error instanceof Error ? error.message : "加载消息失败"); }
-  };
-
-  const newSession = async (): Promise<ChatSession | null> => {
-    if (!id) return null;
-    if (assistant?.status !== "published") { toast("应用尚未发布"); return null; }
+  /** 拉取并刷新会话列表：同步当前会话的标题/活跃时间，若已不存在则清空选中。 */
+  const refreshSessions = useCallback(async (): Promise<ChatSession[] | null> => {
+    if (!appId) return null;
     try {
-      const session = await sessionApi.create(id);
+      const list = sortSessions(await sessionApi.list(appId));
+      setSessions(list);
+      setCurrent((prev) => (prev ? list.find((item) => item.id === prev.id) ?? null : prev));
+      return list;
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "刷新历史会话失败");
+      return null;
+    }
+  }, [appId, toast]);
+
+  /** 加载指定会话的消息；只接受最后一次请求的响应，避免快速切换时旧响应覆盖新会话。 */
+  const loadMessages = useCallback(async (sessionId: string) => {
+    const seq = ++messagesReqRef.current;
+    setLoadingMessages(true);
+    try {
+      const list = await sessionApi.messages(sessionId);
+      if (seq === messagesReqRef.current) setMessages(list);
+    } catch (error) {
+      if (seq === messagesReqRef.current) {
+        toast(error instanceof Error ? error.message : "加载消息失败");
+      }
+    } finally {
+      if (seq === messagesReqRef.current) setLoadingMessages(false);
+    }
+  }, [toast]);
+
+  /** 首次进入/重试时加载应用、知识库映射、会话列表，并默认打开最近活跃的会话。 */
+  const loadInitial = useCallback(async () => {
+    if (!appId) {
+      setLoading(false);
+      setLoadError("缺少应用 ID，无法加载对话");
+      return;
+    }
+    const token = ++loadTokenRef.current;
+    messagesReqRef.current += 1;
+    resetStream();
+    setLoading(true);
+    setLoadError(null);
+    setAssistant(null);
+    setKbNames({});
+    setModelNames({});
+    setSessions([]);
+    setCurrent(null);
+    setMessages([]);
+    setDraft("");
+    setSearch("");
+    setMenu(null);
+    setRenameTarget(null);
+    setDeleteTarget(null);
+    setHistoryOpen(false);
+    stickRef.current = true;
+    try {
+      const [app, kbs, list, models] = await Promise.all([
+        assistantApi.get(appId),
+        kbApi.list().catch(() => [] as KnowledgeBase[]),
+        sessionApi.list(appId).catch((error: unknown) => {
+          if (token === loadTokenRef.current) {
+            toast(error instanceof Error ? error.message : "加载历史会话失败");
+          }
+          return [] as ChatSession[];
+        }),
+        modelApi.models("LLM").catch(() => [] as AiModel[]),
+      ]);
+      if (token !== loadTokenRef.current) return;
+      const sorted = sortSessions(list);
+      // 默认打开最近活跃会话；没有历史会话时保留空态。
+      let firstMessages: ChatMessage[] = [];
+      if (sorted.length > 0) {
+        try {
+          firstMessages = await sessionApi.messages(sorted[0].id);
+        } catch (error) {
+          if (token !== loadTokenRef.current) return;
+          toast(error instanceof Error ? error.message : "加载消息失败");
+        }
+      }
+      if (token !== loadTokenRef.current) return;
+      setAssistant(app);
+      setKbNames(Object.fromEntries(kbs.map((kb) => [kb.id, kb.name])));
+      setModelNames(Object.fromEntries(models.map((model) => [model.id, model.display_name || model.model_name])));
+      setSessions(sorted);
+      setCurrent(sorted[0] ?? null);
+      setMessages(firstMessages);
+    } catch (error) {
+      if (token !== loadTokenRef.current) return;
+      setLoadError(error instanceof Error ? error.message : "加载应用失败");
+    } finally {
+      if (token === loadTokenRef.current) setLoading(false);
+    }
+  }, [appId, resetStream, toast]);
+
+  /** 打开历史会话：断开旧流、清空消息后加载该会话消息，并同步刷新列表。 */
+  const openSession = async (session: ChatSession) => {
+    resetStream();
+    messagesReqRef.current += 1;
+    setCurrent(session);
+    setMessages([]);
+    setHistoryOpen(false);
+    setMenu(null);
+    stickRef.current = true;
+    await loadMessages(session.id);
+    void refreshSessions();
+  };
+
+  /** 新建应用会话（仅已发布可用）：创建成功后清空消息、选中新会话并刷新历史列。 */
+  const newSession = async (): Promise<ChatSession | null> => {
+    if (!appId) return null;
+    if (!isPublished) {
+      toast("应用尚未发布，发布后才能新建对话");
+      return null;
+    }
+    if (creatingRef.current) return null;
+    creatingRef.current = true;
+    setCreating(true);
+    try {
+      resetStream();
+      messagesReqRef.current += 1;
+      const session = await sessionApi.create(appId);
       setMessages([]);
       setCurrent(session);
-      setShowHistory(false);
-      await loadSessions();
-      return session;
-    } catch (error) { toast(error instanceof Error ? error.message : "创建会话失败"); return null; }
+      setHistoryOpen(false);
+      setMenu(null);
+      stickRef.current = true;
+      // 刷新列表让新会话立刻出现在历史列；接口失败时退化为本地插入，保证当前会话可见。
+      const list = await refreshSessions();
+      const fresh = list?.find((item) => item.id === session.id) ?? session;
+      setCurrent(fresh);
+      if (!list || !list.some((item) => item.id === fresh.id)) {
+        setSessions((prev) => sortSessions([fresh, ...prev.filter((item) => item.id !== fresh.id)]));
+      }
+      return fresh;
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "创建会话失败");
+      return null;
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
   };
 
+  /** 发送消息：无会话时先建会话再发送（B1）；流式累积引用/增量，失败保留问题供重试（C4）。 */
   const send = async (raw?: string) => {
     const content = (raw ?? draft).trim();
-    if (!content || streaming) return;
-    // B1：无会话时先建会话再发送——Enter 与发送按钮语义对齐，
-    // 避免「按了没反应」的静默失败。
+    // 消息加载中或正在创建会话时先不发送，避免与服务端回读/新建结果互相覆盖。
+    if (!content || streaming || loadingMessages || creatingRef.current) return;
+    if (!appId || !isPublished) {
+      toast("应用尚未发布，暂时无法发送消息");
+      return;
+    }
     let target = current;
+    const createdNew = !target;
     if (!target) {
       target = await newSession();
       if (!target) return;
     }
     const sessionId = target.id;
+    // 记录本轮流归属，切换/删除会话后丢弃迟到的 SSE 事件。
+    streamSessionRef.current = sessionId;
     setDraft("");
     setFailed(null);
     textRef.current = "";
     refsRef.current = [];
     setStreamText("");
     setStreamRefs([]);
-    setMessages((prev) => [...prev, {
-      id: `temp-${Date.now()}`, role: "user", content, reasoning_content: null,
-      token_usage: null, is_compacted: false, params_snapshot: null,
-      created_at: new Date().toISOString(), references: [],
-    }]);
+    stickRef.current = true;
+    const userMessage: ChatMessage = {
+      id: `temp-${Date.now()}`,
+      role: "user",
+      content,
+      reasoning_content: null,
+      token_usage: null,
+      is_compacted: false,
+      params_snapshot: null,
+      created_at: new Date().toISOString(),
+      references: [],
+    };
+    // 新建会话时消息区已被清空，直接放入本条用户消息；否则追加到当前消息末尾。
+    setMessages((prev) => (createdNew ? [userMessage] : [...prev, userMessage]));
     await start(
       (signal) => sessionApi.chat(sessionId, content, signal),
       {
         onEvent: async (event: SseEvent) => {
+          // 会话已切换/删除时丢弃旧流事件，避免内容串到新会话。
+          if (streamSessionRef.current !== sessionId) return;
           if (event.type === "delta") {
             textRef.current += event.data.content;
             setStreamText(textRef.current);
@@ -113,115 +442,709 @@ export function AppChatPage() {
           } else if (event.type === "error") {
             toast(event.data.message);
             setFailed(content);
+            // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
+            setStreamText("");
+            setStreamRefs([]);
           } else if (event.type === "done") {
             // 以服务端落库结果为准回读，避免本地闭包丢内容/引用。
             try {
-              setMessages(await sessionApi.messages(sessionId));
+              const list = await sessionApi.messages(sessionId);
+              if (streamSessionRef.current === sessionId) setMessages(list);
             } catch {
               // 回读失败时退化为本地追加，保住已显示内容。
-              if (textRef.current) {
+              if (streamSessionRef.current === sessionId && textRef.current) {
                 setMessages((prev) => [...prev, {
                   id: event.data.message_id ?? `local-${Date.now()}`,
-                  role: "assistant", content: textRef.current,
-                  reasoning_content: null, token_usage: event.data.token_usage ?? null,
-                  is_compacted: false, params_snapshot: null,
-                  created_at: new Date().toISOString(), references: refsRef.current,
+                  role: "assistant",
+                  content: textRef.current,
+                  reasoning_content: null,
+                  token_usage: event.data.token_usage ?? null,
+                  is_compacted: false,
+                  params_snapshot: null,
+                  created_at: new Date().toISOString(),
+                  references: refsRef.current,
                 }]);
               }
             }
-            setStreamText(""); setStreamRefs([]);
-            void loadSessions();
+            if (streamSessionRef.current === sessionId) {
+              setFailed(null);
+              setStreamText("");
+              setStreamRefs([]);
+              // 首轮问答后标题/活跃时间可能更新，结束后刷新历史列。
+              void refreshSessions();
+            }
           }
         },
-        onError: (message) => { toast(message); setFailed(content); },
+        onError: (message) => {
+          if (streamSessionRef.current !== sessionId) return;
+          toast(message);
+          setFailed(content);
+          setStreamText("");
+          setStreamRefs([]);
+        },
       },
     );
   };
 
-  // C4：重试前先移除失败时留下的临时用户消息，避免 UI 短暂出现两条相同问题。
+  /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免出现两条相同问题（C4）。 */
   const retry = () => {
-    if (!failed) return;
+    if (!failed || streaming) return;
     setMessages((prev) => prev.filter((m) => !(m.id.startsWith("temp-") && m.content === failed)));
     void send(failed);
   };
 
-  return <main className="chat-main">
-    <div className="chat-thread" ref={threadRef} onScroll={onThreadScroll}>
-      <div className="chat-welcome">
-        <div className="wm-ico"><Icon name="bot" size="lg" logo /></div>
-        <h1>{assistant?.name ?? "应用对话"}</h1>
-        <p>{current ? current.title : "选择历史会话，或开启一段新对话"}</p>
-        <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 12 }}>
-          <Button variant="soft" onClick={() => void newSession()}><Icon name="plus" size="sm" />新对话</Button>
-          <Button variant="ghost" onClick={() => setShowHistory(true)}><Icon name="book" size="sm" />查看历史记录</Button>
-          <Button variant="ghost" onClick={() => navigate("/studio/workspace")}>返回工作室</Button>
-        </div>
-      </div>
-      <div className="chat-conversation">
-        {messages.map((m) => <div className={`chat-msg ${m.role === "user" ? "user" : ""}`} key={m.id}>
-          <div className="cav">{m.role === "user" ? "知" : <Icon name="bot" size="sm" />}</div>
-          <div className="cb">
-            {m.role === "user"
-              ? <p>{m.content}</p>
-              : <MarkdownText text={m.content} />}
-            {m.is_compacted && <span className="badge">已压缩</span>}
-            {m.references.length > 0 && <div className="source-row">
-              {m.references.map((r) => <span className="source-chip" key={r.id}>
-                <Icon name="file" size="sm" />{r.filename}{r.page_no ? ` · 第 ${r.page_no} 页` : ""}
-              </span>)}
-            </div>}
-          </div>
-        </div>)}
-        {(streamText || streamRefs.length > 0) && <div className="chat-msg">
-          <div className="cav"><Icon name="bot" size="sm" /></div>
-          <div className="cb"><MarkdownText text={streamText} />
-            {streamRefs.length > 0 && <div className="source-row">{streamRefs.map((r, i) => (
-              <span className="source-chip" key={i}><Icon name="file" size="sm" />{r.filename}{r.page_no ? ` · 第 ${r.page_no} 页` : ""}</span>
-            ))}</div>}
-          </div>
-        </div>}
-        {failed && !streaming && <div className="chat-msg">
-          <div className="cav"><Icon name="bot" size="sm" /></div>
-          <div className="cb">
-            <p>刚才的问题没有回答成功。</p>
-            <Button variant="soft" size="sm" onClick={retry}><Icon name="spark" size="sm" />重试刚才的问题</Button>
-          </div>
-        </div>}
-        <div ref={endRef} />
-      </div>
-    </div>
-    <div className="composer-area">
-      <div className="general-composer">
-        <textarea placeholder="给应用发送消息，Enter 换行；点击右侧按钮发送" value={draft} onChange={(e) => setDraft(e.target.value)} />
-        <div className="gc-tools">
-          <button className="send-btn" disabled={streaming || !draft.trim()} onClick={() => void send()}><Icon name="send" size="sm" /></button>
-          {streaming && <button className="link" onClick={abort}>停止</button>}
-        </div>
-      </div>
-      <div className="footnote">内容由本地模型生成，重要信息请核对。</div>
-    </div>
+  /** 停止当前生成：先让旧流回调失效再 abort；已生成的片段保留在界面上，直到下一次发送或切换会话。 */
+  const handleStop = () => {
+    streamSessionRef.current = null;
+    abort();
+  };
 
-    {showHistory && <div className="modal-backdrop" onClick={() => setShowHistory(false)}>
-      <div className="modal history-modal" onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>历史记录</h3>
-        <p className="sec-desc">选择一段旧会话继续对话，系统会保留此前的记忆。</p>
-        <div className="history-list">
-          {sessions.length === 0 ? <p className="sec-desc">暂无历史会话</p> : sessions.map((s) => (
-            <div className="history-item" key={s.id}>
-              <div className="history-main">
-                <b className="history-title" title={s.title || "新对话"}>{s.title || "新对话"}</b>
-                <span className="history-meta">
-                  {new Date(s.last_active_at).toLocaleString("zh-CN")} · {s.message_count} 条消息{s.summary ? " · 已压缩" : ""}
+  /** 草稿应用直接发布：沿用 assistantApi.publish，成功后解除输入与新建对话限制。 */
+  const publishApp = async () => {
+    if (!appId || publishing) return;
+    setPublishing(true);
+    try {
+      const updated = await assistantApi.publish(appId);
+      setAssistant(updated);
+      toast(updated.status === "published" ? "应用已发布，可以开始对话" : "应用状态已更新");
+      void refreshSessions();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "发布应用失败");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  /** 打开/收起会话的 ⋯ 悬浮菜单；按视口位置计算坐标，靠近底部时向上展开。 */
+  const handleMenuToggle = (event: ReactMouseEvent<HTMLButtonElement>, session: ChatSession) => {
+    event.stopPropagation();
+    if (menu?.session.id === session.id) {
+      setMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const openUp = rect.bottom + MENU_HEIGHT + 10 > window.innerHeight;
+    const top = openUp ? Math.max(8, rect.top - MENU_HEIGHT - 6) : rect.bottom + 6;
+    const left = Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8));
+    setMenu({ session, top, left });
+  };
+
+  /** 关闭会话操作菜单。 */
+  const closeMenu = () => setMenu(null);
+
+  /** 打开改名弹窗并预填当前标题。 */
+  const openRename = (session: ChatSession) => {
+    setMenu(null);
+    setRenameTarget(session);
+    setRenameValue(session.title || "新对话");
+    setRenameError("");
+  };
+
+  /** 关闭改名弹窗；提交中禁止关闭。 */
+  const closeRename = () => {
+    if (renaming) return;
+    setRenameTarget(null);
+    setRenameError("");
+  };
+
+  /** 输入新会话名称时同步清除上一次的校验错误。 */
+  const handleRenameChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setRenameValue(event.target.value);
+    if (renameError) setRenameError("");
+  };
+
+  /** 校验并提交重命名（1–100 字）：成功后同步列表与当前会话标题。 */
+  const submitRename = async () => {
+    if (!renameTarget || renaming) return;
+    const title = renameValue.trim();
+    if (title.length === 0) {
+      setRenameError("会话名称不能为空");
+      return;
+    }
+    if (title.length > 100) {
+      setRenameError("会话名称最多 100 个字");
+      return;
+    }
+    setRenaming(true);
+    setRenameError("");
+    try {
+      const updated = await sessionApi.patch(renameTarget.id, title);
+      setSessions((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setCurrent((prev) => (prev?.id === updated.id ? updated : prev));
+      setRenameTarget(null);
+      toast("会话名称已更新");
+      // 改名后刷新列表，保证排序与标题与服务端一致。
+      await refreshSessions();
+    } catch (error) {
+      setRenameError(error instanceof Error ? error.message : "重命名失败");
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  /** 改名输入框键盘：Enter 提交；输入法组合态的 Enter 放行给输入法。 */
+  const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submitRename();
+    }
+  };
+
+  /** 打开删除确认弹窗。 */
+  const openDelete = (session: ChatSession) => {
+    setMenu(null);
+    setDeleteTarget(session);
+  };
+
+  /** 关闭删除确认弹窗；删除中禁止关闭。 */
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+  };
+
+  /** 确认删除会话：当前会话被删时优先选中原位置的下一条，没有则回到空态。 */
+  const submitDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget;
+    const wasCurrent = current?.id === target.id;
+    const oldIndex = sessions.findIndex((item) => item.id === target.id);
+    setDeleting(true);
+    try {
+      await sessionApi.remove(target.id);
+      setDeleteTarget(null);
+      // 先在本地移除，刷新失败时也不会继续展示已删除会话。
+      setSessions((prev) => prev.filter((item) => item.id !== target.id));
+      if (wasCurrent) {
+        // 先中断流并清空已删会话内容，避免删除后仍显示旧消息。
+        resetStream();
+        messagesReqRef.current += 1;
+        setMessages([]);
+        setLoadingMessages(true);
+      }
+      const list = await refreshSessions();
+      if (wasCurrent) {
+        // 刷新失败时退回本地列表，仍尽量选中下一条而不是直接回空态。
+        const remaining = list ?? sessions.filter((item) => item.id !== target.id);
+        const next = remaining.length > 0
+          ? remaining[Math.min(Math.max(oldIndex, 0), remaining.length - 1)]
+          : null;
+        if (next) {
+          setCurrent(next);
+          stickRef.current = true;
+          await loadMessages(next.id);
+        } else {
+          setCurrent(null);
+          setLoadingMessages(false);
+        }
+      }
+      toast("会话已删除");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "删除会话失败");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  /** 仅点击弹窗遮罩空白处才关闭，避免在弹窗内拖选文字时误关。 */
+  const handleRenameMaskMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) closeRename();
+  };
+
+  /** 仅点击删除确认遮罩空白处才关闭。 */
+  const handleDeleteMaskMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) closeDelete();
+  };
+
+  /** 输入框键盘约定：Enter 发送、Shift+Enter 换行；输入法组合态（isComposing 或 keyCode 229）放行给输入法。 */
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void send();
+    }
+  };
+
+  /** 用户滚动消息区时更新“是否贴底”：距底 80px 内视为贴底，上翻查看历史时不再自动拉回（B3）。 */
+  const onThreadScroll = () => {
+    const el = threadRef.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  useEffect(() => {
+    void loadInitial();
+    // 离开页面或切换应用时作废在途请求并中断流，避免旧数据回填。
+    return () => {
+      loadTokenRef.current += 1;
+      messagesReqRef.current += 1;
+      streamSessionRef.current = null;
+      abort();
+    };
+  }, [loadInitial, abort]);
+
+  useEffect(() => {
+    // 贴底滚动：加载消息、收到增量、出现/消失流式态时，若用户原本在底部则跟随到底。
+    // 使用直接赋值而非平滑滚动，避免动画期间 onScroll 把贴底标记误判为 false 导致后续增量不再跟随。
+    if (!stickRef.current) return;
+    const el = threadRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, streamText, streamRefs, streaming]);
+
+  useEffect(() => {
+    // 打开改名弹窗时聚焦并全选输入框，方便直接输入新名称。
+    if (!renameTarget) return;
+    const input = renameInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [renameTarget]);
+
+  useEffect(() => {
+    // 全局 Esc：优先关闭改名/删除弹窗，其次收起菜单与窄屏历史抽屉；输入法组合态不拦截。
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (renameTarget) {
+        if (!renaming) {
+          setRenameTarget(null);
+          setRenameError("");
+        }
+        return;
+      }
+      if (deleteTarget) {
+        if (!deleting) setDeleteTarget(null);
+        return;
+      }
+      if (menu) {
+        setMenu(null);
+        return;
+      }
+      if (historyOpen) setHistoryOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [menu, renameTarget, deleteTarget, historyOpen, renaming, deleting]);
+
+  useEffect(() => {
+    // 菜单打开期间监听窗口尺寸与任意滚动；位置变化后直接收起，避免菜单与按钮错位。
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
+
+  return (
+    <main className="ac-page">
+      <aside className={cn("ac-history", historyOpen && "ac-history-open")} aria-label="应用会话历史">
+        <div className="ac-app">
+          <span className="ac-app-ico" aria-hidden="true"><Icon name="bot" size="sm" /></span>
+          <div className="ac-app-copy">
+            <div className="ac-app-name">
+              <span className="ac-app-title" title={appName}>{appName}</span>
+              {assistant ? (
+                <span className={cn("ac-tag", isPublished ? "ac-tag-green" : "ac-tag-amber")}>
+                  {isPublished ? "已发布" : "草稿"}
                 </span>
+              ) : null}
+            </div>
+            <div className="ac-app-meta" title={sideMeta}>{sideMeta}</div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="ac-new"
+          onClick={() => void newSession()}
+          disabled={!isPublished || creating}
+          title={isDraft ? "应用发布后才能新建对话" : undefined}
+        >
+          <Icon name="plus" size="sm" />
+          {creating ? "正在创建…" : "新对话"}
+        </button>
+
+        <div className="ac-search" role="search">
+          <Icon name="search" size="sm" />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索应用会话"
+            aria-label="搜索应用会话"
+          />
+          {search ? (
+            <button type="button" className="ac-search-clear" onClick={() => setSearch("")} aria-label="清空搜索">
+              <Icon name="x" size="sm" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="ac-label">历史会话</div>
+        <div className="ac-list" onScroll={() => { if (menu) setMenu(null); }}>
+          {loading ? (
+            <div className="ac-list-note">正在加载历史会话…</div>
+          ) : loadError ? (
+            <div className="ac-list-note">历史会话暂不可用</div>
+          ) : sessions.length === 0 ? (
+            <div className="ac-list-note">
+              {isDraft ? "应用发布后才能新建对话" : <>还没有历史会话<br />发送第一条消息后会自动保存</>}
+            </div>
+          ) : groupedSessions.length === 0 ? (
+            <div className="ac-list-note">没有找到匹配的会话</div>
+          ) : (
+            groupedSessions.map((group) => (
+              <div className="ac-group" key={group.key}>
+                <div className="ac-group-label">{group.label}</div>
+                {group.items.map((session) => {
+                  const active = current?.id === session.id;
+                  const menuOpen = menu?.session.id === session.id;
+                  return (
+                    <div
+                      className={cn("ac-item", active && "ac-item-active", menuOpen && "ac-item-menu-open")}
+                      key={session.id}
+                    >
+                      <button
+                        type="button"
+                        className="ac-item-main"
+                        onClick={() => void openSession(session)}
+                        title={session.title || "新对话"}
+                        aria-current={active ? "true" : undefined}
+                      >
+                        <span className="ac-item-title">{session.title || "新对话"}</span>
+                        <span className="ac-item-meta">{formatSessionTime(sessionTime(session)) || "刚刚"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ac-item-more"
+                        onClick={(event) => handleMenuToggle(event, session)}
+                        aria-label={`管理会话：${session.title || "新对话"}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                      >
+                        <Icon name="more" size="sm" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="history-actions">
-                <button className="link" onClick={() => void openSession(s)}>打开</button>
+            ))
+          )}
+        </div>
+        <div className="ac-history-foot">应用会话与通用对话相互独立</div>
+      </aside>
+
+      {historyOpen ? (
+        <div className="ac-history-mask" onClick={() => setHistoryOpen(false)} aria-hidden="true" />
+      ) : null}
+
+      <section className="ac-sheet" aria-label="应用对话">
+        <header className="ac-sheet-head">
+          <button
+            type="button"
+            className="ac-history-toggle"
+            onClick={() => setHistoryOpen(true)}
+            aria-label="打开历史会话"
+            aria-expanded={historyOpen}
+          >
+            <Icon name="message" size="sm" />
+            <span>历史</span>
+          </button>
+          <button type="button" className="ac-back" onClick={() => navigate("/studio/workspace")}>
+            <Icon name="arrow-left" size="sm" />
+            <span className="ac-back-text">工作室</span>
+          </button>
+          <span className="ac-sep" aria-hidden="true" />
+          <span className="ac-app-ico ac-sheet-ico" aria-hidden="true"><Icon name="bot" size="sm" /></span>
+          <div className="ac-sheet-copy">
+            <div className="ac-sheet-name">
+              <span className="ac-sheet-title" title={appName}>{appName}</span>
+              {assistant ? (
+                <span className={cn("ac-tag", isPublished ? "ac-tag-green" : "ac-tag-amber")}>
+                  {isPublished ? "已发布" : "草稿"}
+                </span>
+              ) : null}
+            </div>
+            <div className="ac-sheet-meta" title={headerMeta}>{headerMeta}</div>
+          </div>
+          <div className="ac-head-actions">
+            <button
+              type="button"
+              className="ac-btn ac-btn-ghost"
+              onClick={() => navigate(`/studio/app/${appId}/edit`)}
+              disabled={!appId}
+              aria-label="编辑应用"
+            >
+              <Icon name="edit" size="sm" />
+              <span className="ac-head-edit-label">编辑应用</span>
+            </button>
+          </div>
+        </header>
+
+        {isDraft ? (
+          <div className="ac-draft-banner" role="status">
+            <span className="ac-draft-icon" aria-hidden="true"><Icon name="lock" size="sm" /></span>
+            <div className="ac-draft-copy">
+              <strong>应用尚未发布</strong>
+              <p>发布后才能与它对话。可先检查配置，或直接发布应用。</p>
+            </div>
+            <div className="ac-draft-actions">
+              <button
+                type="button"
+                className="ac-btn ac-btn-ghost"
+                onClick={() => navigate(`/studio/app/${appId}/edit`)}
+              >
+                <Icon name="edit" size="sm" />去编辑
+              </button>
+              <button
+                type="button"
+                className="ac-btn ac-btn-primary"
+                onClick={() => void publishApp()}
+                disabled={publishing || !appId}
+              >
+                <Icon name="upload" size="sm" />{publishing ? "发布中…" : "发布应用"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="ac-thread" ref={threadRef} onScroll={onThreadScroll}>
+          {loadError ? (
+            <div className="ac-state">
+              <span className="ac-state-ico" aria-hidden="true"><Icon name="alert-triangle" size="lg" /></span>
+              <h2>应用加载失败</h2>
+              <p>{loadError}</p>
+              <div className="ac-state-actions">
+                <button type="button" className="ac-btn ac-btn-primary" onClick={() => void loadInitial()}>
+                  <Icon name="refresh" size="sm" />重试
+                </button>
+                <button type="button" className="ac-btn ac-btn-ghost" onClick={() => navigate("/studio/workspace")}>
+                  返回工作室
+                </button>
               </div>
             </div>
-          ))}
+          ) : loading || loadingMessages ? (
+            <div className="ac-loading" role="status">
+              <span className="ac-spinner" aria-hidden="true" />
+              {loading ? "正在加载应用…" : "正在加载消息…"}
+            </div>
+          ) : messages.length === 0 && !streaming && !failed ? (
+            <div className="ac-empty">
+              <span className="ac-empty-ico" aria-hidden="true"><Icon name="bot" size="lg" /></span>
+              <h2>{appName}</h2>
+              <p>{isDraft ? "应用发布后，就可以在这里开始对话。" : "在下方输入问题，开始对话。"}</p>
+              {isDraft ? null : (
+                <span className="ac-empty-hint">
+                  <Icon name="sparkles" size="sm" />由应用配置驱动 · 回答会引用绑定的知识库
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="ac-messages">
+              {messages.map((m) => (
+                m.role === "user" ? (
+                  <div className="ac-msg ac-msg-user" key={m.id}>
+                    <div className="ac-user-col">
+                      <div className="ac-user-bubble">{m.content}</div>
+                      {m.is_compacted ? <span className="ac-compacted">已压缩</span> : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="ac-msg ac-msg-ai" key={m.id}>
+                    <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
+                    <div className="ac-ai-body">
+                      <div className="ac-md"><MarkdownText text={m.content} /></div>
+                      <SourceChips references={m.references} />
+                      {m.is_compacted ? (
+                        <div className="ac-msg-flags">
+                          <span className="ac-compacted">已压缩</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              ))}
+              {(streamText || streamRefs.length > 0) ? (
+                <div className="ac-msg ac-msg-ai">
+                  <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
+                  <div className="ac-ai-body">
+                    {streamText ? <div className="ac-md"><MarkdownText text={streamText} /></div> : null}
+                    <SourceChips references={streamRefs} />
+                  </div>
+                </div>
+              ) : null}
+              {streaming && !streamText && streamRefs.length === 0 ? (
+                <div className="ac-msg ac-msg-ai">
+                  <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
+                  <div className="ac-ai-body">
+                    <span className="ac-typing" role="status" aria-label="正在生成回答"><span /><span /><span /></span>
+                  </div>
+                </div>
+              ) : null}
+              {failed && !streaming ? (
+                <div className="ac-msg ac-msg-ai">
+                  <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
+                  <div className="ac-ai-body">
+                    <div className="ac-fail-box">
+                      <p>刚才的问题没有回答成功。</p>
+                      <button type="button" className="ac-retry" onClick={retry} disabled={!isPublished || streaming}>
+                        <Icon name="refresh" size="sm" />重试刚才的问题
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
-        <div className="modal-actions"><Button onClick={() => setShowHistory(false)}>关闭</Button></div>
-      </div>
-    </div>}
-  </main>;
+
+        <div className="ac-composer-wrap">
+          <div className={cn("ac-composer", !isPublished && "ac-composer-disabled")}>
+            <textarea
+              className="ac-input"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              placeholder={composerPlaceholder}
+              disabled={!isPublished}
+              rows={2}
+              aria-label="给应用发送消息"
+            />
+            <div className="ac-composer-tools">
+              <span className="ac-composer-hint">
+                <Icon name="sparkles" size="sm" />
+                {composerHint}
+              </span>
+              {streaming ? (
+                <button type="button" className="ac-stop" onClick={handleStop} title="停止生成">
+                  <span className="ac-stop-square" aria-hidden="true" />停止
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ac-send"
+                  onClick={() => void send()}
+                  disabled={!isPublished || !draft.trim() || loadingMessages}
+                  aria-label="发送消息"
+                  title="发送（Enter）"
+                >
+                  <Icon name="arrow-up" size="sm" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="ac-foot">
+            <span>Enter 发送 · Shift + Enter 换行</span>
+            <span>内容由本地模型生成，重要信息请核对。</span>
+          </div>
+        </div>
+      </section>
+
+      {menu ? (
+        <>
+          <div className="ac-menu-mask" onClick={closeMenu} aria-hidden="true" />
+          <div className="ac-menu" role="menu" aria-label="会话操作" style={{ top: menu.top, left: menu.left }}>
+            <button type="button" role="menuitem" className="ac-menu-item" onClick={() => openRename(menu.session)}>
+              <Icon name="edit" size="sm" />编辑名称
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ac-menu-item ac-menu-item-danger"
+              onClick={() => openDelete(menu.session)}
+            >
+              <Icon name="trash" size="sm" />删除会话
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {renameTarget ? (
+        <div className="ac-modal-mask" onMouseDown={handleRenameMaskMouseDown}>
+          <div className="ac-modal" role="dialog" aria-modal="true" aria-labelledby="ac-rename-title">
+            <div className="ac-modal-head">
+              <div>
+                <h3 id="ac-rename-title">编辑会话名称</h3>
+                <p>名称会显示在历史会话列表中，支持 1–100 个字。</p>
+              </div>
+              <button
+                type="button"
+                className="ac-modal-close"
+                onClick={closeRename}
+                disabled={renaming}
+                aria-label="关闭"
+              >
+                <Icon name="x" size="sm" />
+              </button>
+            </div>
+            <input
+              ref={renameInputRef}
+              className="ac-modal-input"
+              value={renameValue}
+              onChange={handleRenameChange}
+              onKeyDown={handleRenameKeyDown}
+              placeholder="输入会话名称"
+              maxLength={100}
+              disabled={renaming}
+              aria-label="会话名称"
+              aria-invalid={renameError ? true : undefined}
+            />
+            <div className="ac-modal-meta">
+              {renameError ? <span className="ac-modal-error" role="alert">{renameError}</span> : <span />}
+              <span className="ac-modal-count">{renameValue.length}/100</span>
+            </div>
+            <div className="ac-modal-actions">
+              <button type="button" className="ac-btn ac-btn-ghost" onClick={closeRename} disabled={renaming}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="ac-btn ac-btn-primary"
+                onClick={() => void submitRename()}
+                disabled={renaming || !renameValue.trim()}
+              >
+                {renaming ? "保存中…" : "保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <div className="ac-modal-mask" onMouseDown={handleDeleteMaskMouseDown}>
+          <div
+            className="ac-modal ac-modal-danger"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="ac-delete-title"
+            aria-describedby="ac-delete-desc"
+          >
+            <div className="ac-modal-head">
+              <span className="ac-modal-warn" aria-hidden="true"><Icon name="alert-triangle" size="sm" /></span>
+              <div>
+                <h3 id="ac-delete-title">删除会话</h3>
+                <p id="ac-delete-desc">
+                  删除「{deleteTarget.title || "新对话"}」后，该会话中的消息将无法恢复；应用本身不受影响。
+                </p>
+              </div>
+            </div>
+            <div className="ac-modal-actions">
+              <button type="button" className="ac-btn ac-btn-ghost" onClick={closeDelete} disabled={deleting}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="ac-btn ac-btn-danger"
+                onClick={() => void submitDelete()}
+                disabled={deleting}
+              >
+                {deleting ? "删除中…" : "删除会话"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </main>
+  );
 }

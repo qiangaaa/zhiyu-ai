@@ -1184,7 +1184,7 @@ export interface components {
             /** Language */
             language?: ("zh-CN" | "en-US") | null;
             /** Default Landing Page */
-            default_landing_page?: ("portal" | "studio" | "chat" | "admin") | null;
+    default_landing_page?: ("studio" | "chat" | "admin") | null;
         };
         /** ValidationError */
         ValidationError: {

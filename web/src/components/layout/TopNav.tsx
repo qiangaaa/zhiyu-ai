@@ -3,47 +3,49 @@ import { AvatarMenu } from "./AvatarMenu";
 import { Brand } from "./Brand";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
-import { FEATURES } from "@/config/features";
 import { cn } from "@/lib/utils";
-import { useUiStore } from "@/stores/uiStore";
 
-interface NavItem { label: string; icon: string; path?: string; match?: (p: string) => boolean; action?: () => void; badge?: number }
+interface NavItem {
+  label: string;
+  icon: string;
+  path: string;
+}
 
+/** 管理/设置页的简化顶栏：保留通用对话与个人工坊入口，移除旧模块导航和切换系统。 */
 export function TopNav() {
   const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
-  const setGeneralHistoryOpen = useUiStore((s) => s.setGeneralHistoryOpen);
   const path = location.pathname;
-  const studio = path.startsWith("/studio");
-  // B4：设置/用户中心也保留主导航三件套，避免进去后没有任何回工作室的入口。
-  const mainNav: NavItem[] = [
-    { label: "首页", icon: "home", path: "/studio", match: (p) => p === "/studio" },
-    { label: "工作室", icon: "bot", path: "/studio/workspace", match: (p) => p.startsWith("/studio/workspace") || p === "/studio/create" },
-    { label: "知识库", icon: "book", path: "/studio/kb", match: (p) => p.startsWith("/studio/kb") },
-    ...(FEATURES.collab ? [{ label: "协作", icon: "users", path: "/collab", match: (p: string) => p.startsWith("/collab") }] : []),
-    ...(FEATURES.agent ? [{ label: "Agent 工作台", icon: "spark", path: "/agent", match: (p: string) => p.startsWith("/agent") }] : []),
+
+  const current: NavItem[] = path.startsWith("/chat/knowledge")
+    ? [{ label: "内部知识库管理", icon: "book", path: "/chat/knowledge" }]
+    : path.startsWith("/admin")
+      ? [{ label: "管理后台", icon: "shield", path: path }]
+      : path === "/account"
+        ? [{ label: "用户中心", icon: "user", path: "/account" }]
+        : [{ label: "设置", icon: "settings", path: "/settings" }];
+
+  const links: NavItem[] = [
+    { label: "通用对话", icon: "message", path: "/chat" },
+    { label: "个人工坊", icon: "home", path: "/studio" },
+    ...current,
   ];
-  const items: NavItem[] = studio ? mainNav : path === "/chat" ? [
-    { label: "通用对话", icon: "spark", path: "/chat" },
-    // F2：顶部「历史」与页内「查看历史记录」都打开同一个历史弹窗。
-    { label: "历史", icon: "clock", action: () => setGeneralHistoryOpen(true) },
-  ] : path === "/account" ? [
-    ...mainNav,
-    { label: "用户中心", icon: "user", path: "/account" },
-  ] : [
-    ...mainNav,
-    { label: "设置", icon: "settings", path: "/settings" },
-  ];
-  const badge = studio ? "本地模型" : path === "/settings" ? "本地配置" : path === "/account" ? "本地离线运行" : "本地模型";
+
   return <header className="top-nav">
     <Brand /><span className="nav-divider" />
-    {items.map((item) => <button key={item.label} className={cn("top-nav-item", (item.match ? item.match(path) : item.path === path) && "active")} onClick={() => item.path ? navigate(item.path) : item.action?.()}><Icon name={item.icon} size="sm" /><span>{item.label}</span>{item.badge ? <span className="nav-count">{item.badge}</span> : null}</button>)}
+    {links.map((item) => (
+      <button
+        key={`${item.label}-${item.path}`}
+        className={cn("top-nav-item", item.path === path && "active")}
+        onClick={() => navigate(item.path)}
+      >
+        <Icon name={item.icon} size="sm" /><span>{item.label}</span>
+      </button>
+    ))}
     <div className="nav-right">
-      <span className="offline-badge">{badge}</span>
-      {studio && <div className="nav-search"><Icon name="search" size="sm" /><input placeholder="搜索助手、知识库或文档" onKeyDown={(e) => { if (e.key === "Enter") toast("全局搜索将在后续阶段开放"); }} /></div>}
-      {studio && <button className="icon-btn" title="通知" onClick={() => toast("暂无新通知")}><Icon name="bell" /></button>}
-      <button className="icon-btn" title="切换系统" onClick={() => navigate("/portal")}><Icon name="grid" /></button>
+      <span className="offline-badge">本地模型</span>
+      <button className="icon-btn" title="通知" onClick={() => toast("暂无新通知")}><Icon name="bell" /></button>
       <AvatarMenu />
     </div>
   </header>;

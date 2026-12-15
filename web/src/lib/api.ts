@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -262,9 +262,16 @@ export const generalApi = {
     request<ChatMessage[]>(`/general/sessions/${sessionId}/messages`),
   // S2：通用会话的读/改名/删除走 /general/*，与工作室会话严格隔离。
   get: (sessionId: string) => request<ChatSession>(`/general/sessions/${sessionId}`),
-  patch: (sessionId: string, title: string) =>
-    request<ChatSession>(`/general/sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify({ title }) }),
+  patch: (sessionId: string, body: { title?: string; pinned?: boolean; group_id?: string | null }) =>
+    request<ChatSession>(`/general/sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify(body) }),
   remove: (sessionId: string) => request<null>(`/general/sessions/${sessionId}`, { method: "DELETE" }),
+  groups: () => request<ConversationGroup[]>("/general/groups"),
+  createGroup: (name: string) =>
+    request<ConversationGroup>("/general/groups", { method: "POST", body: JSON.stringify({ name }) }),
+  batch: (body: { ids: string[]; action: "delete" | "move" | "pin" | "unpin"; group_id?: string | null }) =>
+    request<{ updated?: number; deleted?: number }>("/general/sessions/batch", { method: "POST", body: JSON.stringify(body) }),
+  fork: (sessionId: string) =>
+    request<ChatSession>(`/general/sessions/${sessionId}/fork`, { method: "POST" }),
   chat: (sessionId: string, body: { content: string; model_id: string; enable_thinking: boolean }, signal?: AbortSignal) =>
     requestStream(`/general/sessions/${sessionId}/chat`, body, signal),
 };

@@ -1,0 +1,401 @@
+/* 新工作空间外壳：通用对话与个人工坊共用顶栏、星夜背景、左下公告与用户区。 */
+
+.ws-app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #17203a;
+  background-color: #070b18;
+  background-image:
+    linear-gradient(180deg, rgba(6, 10, 22, 0.48) 0%, rgba(7, 11, 24, 0.68) 46%, rgba(5, 8, 18, 0.88) 100%),
+    url("/assets/starfield.jpg");
+  background-size: cover;
+  background-position: center 34%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+/* ── 顶栏 ───────────────────────────── */
+.ws-topbar {
+  height: 62px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 22px;
+  background: rgba(8, 13, 29, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(22px);
+  position: relative;
+  z-index: 40;
+}
+.ws-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 19px;
+  font-weight: 760;
+  letter-spacing: 0.3px;
+  color: #fff;
+  white-space: nowrap;
+}
+.ws-brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(135deg, #5b7cff 0%, #2e4dff 100%);
+  box-shadow: 0 8px 18px rgba(46, 77, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.ws-brand-mark .icon { width: 18px; height: 18px; }
+.ws-nav-divider { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.13); margin: 0 10px 0 6px; }
+.ws-nav { display: flex; align-items: center; gap: 4px; }
+.ws-nav-item {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
+  transition: background 0.16s, color 0.16s;
+}
+.ws-nav-item .icon { width: 14px; height: 14px; }
+.ws-nav-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.ws-nav-item.active {
+  color: #fff;
+  font-weight: 650;
+  background: rgba(78, 103, 255, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(139, 158, 255, 0.3);
+}
+.ws-nav-item.ws-back { color: rgba(255, 255, 255, 0.64); }
+.ws-nav-right { margin-left: auto; display: flex; align-items: center; gap: 9px; }
+.ws-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: #8ce8c6;
+  background: rgba(34, 197, 139, 0.11);
+  border: 1px solid rgba(34, 197, 139, 0.24);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ws-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c58b;
+  box-shadow: 0 0 0 3px rgba(34, 197, 139, 0.14);
+}
+.ws-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.72);
+  position: relative;
+  transition: background 0.16s, color 0.16s;
+}
+.ws-icon-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.ws-icon-btn .icon { width: 17px; height: 17px; }
+.ws-icon-btn.has-dot::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff9f43;
+  border: 1.5px solid #0d1427;
+}
+.ws-topbar .avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #7a3e0c;
+  background: linear-gradient(135deg, #ffd9ad, #ffb977);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 8px rgba(180, 110, 40, 0.18);
+}
+
+/* 通用对话：浅色顶栏 + 深色历史侧栏 + 浅色主区 */
+.ws-topbar.ws-topbar-chat {
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom-color: rgba(228, 233, 244, 0.92);
+}
+.ws-topbar-chat .ws-brand { color: #111a31; }
+.ws-topbar-chat .ws-nav-divider { background: #e4e8f2; }
+.ws-topbar-chat .ws-nav-item {
+  color: #3349c8;
+  background: #f3f6ff;
+  border: 1px solid #e3eaff;
+}
+.ws-topbar-chat .ws-nav-item:hover { background: #eaf0ff; border-color: #d5e0ff; color: #2745e8; }
+.ws-topbar-chat .ws-status-pill { color: #12805c; background: #f2fbf7; border-color: #d6f2e7; }
+.ws-topbar-chat .ws-icon-btn { color: #667085; }
+.ws-topbar-chat .ws-icon-btn:hover { background: #f3f5fa; color: #24304a; }
+.ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #fff; }
+
+/* ── 外壳与侧栏 ───────────────────────── */
+.ws-shell { flex: 1; min-height: 0; display: flex; }
+.ws-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+/* 协作与 Agent 本轮先保留既有浅色页面内容，等模块页统一改造时再换新皮肤。 */
+.ws-content-legacy { background: #f5f7fb; overflow-y: auto; }
+.ws-sidebar {
+  width: 262px;
+  flex: none;
+  position: relative;
+  padding: 20px 13px 14px;
+  color: #fff;
+  background: linear-gradient(175deg, rgba(7, 12, 26, 0.9) 0%, rgba(10, 16, 33, 0.86) 55%, rgba(7, 12, 26, 0.94) 100%);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ws-sidebar::before {
+  content: "";
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  right: -150px;
+  top: -130px;
+  background: radial-gradient(circle, rgba(76, 104, 255, 0.34), transparent 68%);
+  pointer-events: none;
+}
+.ws-sidebar::after {
+  content: "";
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  left: -120px;
+  bottom: -150px;
+  background: radial-gradient(circle, rgba(124, 92, 255, 0.2), transparent 68%);
+  pointer-events: none;
+}
+.ws-side-inner { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.ws-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 9px; }
+.ws-side-title { font-size: 10px; font-weight: 650; letter-spacing: 0.11em; color: rgba(255, 255, 255, 0.46); }
+.ws-side-local { display: inline-flex; align-items: center; gap: 4px; font-size: 8.5px; color: rgba(255, 255, 255, 0.34); }
+.ws-side-local .dot { width: 5px; height: 5px; border-radius: 50%; background: #22c58b; box-shadow: 0 0 0 3px rgba(34, 197, 139, 0.12); }
+
+.ws-module-nav { display: flex; flex-direction: column; gap: 3px; }
+.ws-module-item {
+  position: relative;
+  height: 43px;
+  padding: 0 9px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.16s, color 0.16s;
+  text-align: left;
+}
+.ws-module-item:hover { background: rgba(255, 255, 255, 0.055); color: rgba(255, 255, 255, 0.9); }
+.ws-module-item.active {
+  color: #fff;
+  font-weight: 600;
+  background: linear-gradient(90deg, rgba(79, 107, 255, 0.34), rgba(79, 107, 255, 0.08));
+  box-shadow: inset 0 0 0 1px rgba(124, 146, 255, 0.18);
+}
+.ws-module-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #8ea3ff;
+}
+.ws-module-ico {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.055);
+}
+.ws-module-ico .icon { width: 14px; height: 14px; }
+.ws-module-item.active .ws-module-ico { color: #c2cdff; background: rgba(93, 120, 255, 0.24); }
+.ws-module-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-module-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 99px;
+  display: inline-grid;
+  place-items: center;
+  background: #ff9f43;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+}
+.ws-side-sep { height: 1px; background: rgba(255, 255, 255, 0.07); margin: 14px 6px 11px; }
+.ws-recent-head { padding: 0 7px 7px; font-size: 9px; font-weight: 650; letter-spacing: 0.1em; color: rgba(255, 255, 255, 0.34); }
+.ws-recent-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.22) transparent; }
+.ws-recent-list::-webkit-scrollbar { width: 6px; }
+.ws-recent-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 99px; }
+.ws-recent-empty { padding: 8px 7px; font-size: 9px; line-height: 1.6; color: rgba(255, 255, 255, 0.32); }
+.ws-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 9px;
+  transition: background 0.16s;
+  text-align: left;
+  min-width: 0;
+}
+.ws-recent-item:hover { background: rgba(255, 255, 255, 0.055); }
+.ws-recent-ico {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.58);
+}
+.ws-recent-ico .icon { width: 12px; height: 12px; }
+.ws-recent-item.app .ws-recent-ico { color: #aebcff; background: rgba(79, 107, 255, 0.18); }
+.ws-recent-item.kb .ws-recent-ico { color: #8fe4c3; background: rgba(34, 197, 139, 0.13); }
+.ws-recent-copy { flex: 1; min-width: 0; }
+.ws-recent-title { display: block; font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.76); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-recent-meta { display: block; margin-top: 1px; font-size: 8.5px; color: rgba(255, 255, 255, 0.3); }
+.ws-recent-more { width: 20px; height: 20px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.28); }
+.ws-recent-more .icon { width: 11px; height: 11px; }
+.ws-side-bottom { margin-top: auto; padding-top: 10px; }
+
+/* ── 左下系统公告 ───────────────────── */
+.ws-notice {
+  position: relative;
+  margin-bottom: 9px;
+  padding: 9px 10px 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.052);
+  border: 1px solid rgba(255, 255, 255, 0.082);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  color: #fff;
+}
+.ws-notice::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(180deg, #ffc35c, #ff9f43);
+}
+.ws-notice-top { display: flex; align-items: center; gap: 6px; }
+.ws-notice-icon { width: 23px; height: 23px; border-radius: 7px; display: grid; place-items: center; color: #ffd18a; background: rgba(255, 195, 94, 0.14); }
+.ws-notice-icon .icon { width: 12px; height: 12px; }
+.ws-notice-label { display: inline-flex; align-items: center; gap: 5px; font-size: 8.5px; font-weight: 650; letter-spacing: 0.07em; color: rgba(255, 255, 255, 0.55); }
+.ws-notice-new { padding: 1px 4px; border-radius: 99px; background: rgba(255, 195, 94, 0.16); color: #ffd18a; font-size: 7px; }
+.ws-notice-close { margin-left: auto; width: 21px; height: 21px; border-radius: 6px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.34); }
+.ws-notice-close:hover { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.72); }
+.ws-notice-close .icon { width: 11px; height: 11px; }
+.ws-notice-title { margin-top: 6px; font-size: 11px; font-weight: 600; line-height: 1.4; color: rgba(255, 255, 255, 0.9); }
+.ws-notice-text { margin: 3px 0 0; font-size: 9px; line-height: 1.5; color: rgba(255, 255, 255, 0.4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-notice-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 8px; color: rgba(255, 255, 255, 0.3); }
+.ws-notice-link { display: inline-flex; align-items: center; gap: 2px; font-size: 8px; font-weight: 550; color: #aebcff; }
+.ws-notice-link .icon { width: 9px; height: 9px; }
+
+/* 公告弹窗 */
+.ws-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 8, 18, 0.62);
+  backdrop-filter: blur(4px);
+}
+.ws-notice-modal {
+  width: min(560px, 94vw);
+  max-height: min(76vh, 660px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fff;
+  color: #17203a;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.42);
+}
+.ws-notice-modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #edf0f6; }
+.ws-notice-modal-head strong { display: block; font-size: 14px; color: #1c2740; }
+.ws-notice-modal-head span { display: block; margin-top: 2px; font-size: 9.5px; color: #98a2b3; }
+.ws-notice-modal-head .ws-icon-btn { color: #7c879a; }
+.ws-notice-modal-head .ws-icon-btn:hover { background: #f4f6fb; color: #34425f; }
+.ws-notice-list { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.ws-notice-item { text-align: left; padding: 10px 10px; border-radius: 10px; transition: background 0.15s; }
+.ws-notice-item:hover { background: #f7f9fd; }
+.ws-notice-item-title { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: #26324e; }
+.ws-notice-pin { padding: 1px 5px; border-radius: 5px; background: #fff5e6; color: #b7750e; font-size: 7.5px; font-weight: 600; }
+.ws-notice-item-meta { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 8.5px; color: #98a2b3; }
+.ws-notice-cat { padding: 2px 6px; border-radius: 5px; background: #f1f4fa; color: #667085; }
+.ws-notice-cat.update { background: #eef2ff; color: #4a5ed6; }
+.ws-notice-cat.maintenance { background: #fff5e6; color: #b7750e; }
+.ws-notice-cat.info { background: #eafaf3; color: #0f8d65; }
+.ws-notice-item-summary { display: block; margin-top: 5px; font-size: 10px; line-height: 1.65; color: #7c879a; }
+.ws-notice-empty { padding: 24px; text-align: center; font-size: 11px; color: #98a2b3; }
+.ws-notice-detail { padding: 16px 18px 18px; overflow-y: auto; }
+.ws-notice-detail h3 { margin: 0 0 8px; font-size: 16px; color: #1c2740; }
+.ws-notice-detail-meta { display: flex; gap: 8px; font-size: 9.5px; color: #98a2b3; margin-bottom: 12px; }
+.ws-notice-content { font-size: 12px; line-height: 1.85; color: #47546d; }
+.ws-notice-content p { margin: 0 0 8px; }
+.ws-notice-back { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 10px; color: #3b5bfd; }
+.ws-notice-back .icon { width: 12px; height: 12px; }
+
+/* ── 用户区 ─────────────────────────── */
+.ws-user { display: flex; align-items: center; gap: 8px; padding: 11px 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.ws-user-avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7a3e0c;
+  background: linear-gradient(135deg, #ffd9ad, #ffb977);
+  border: 1.5px solid rgba(255, 255, 255, 0.5);
+}
+.ws-user-copy { flex: 1; min-width: 0; }
+.ws-user-name { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.88); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-user-sub { margin-top: 1px; font-size: 9px; color: rgba(255, 255, 255, 0.34); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-user-settings { width: 29px; height: 29px; border-radius: 9px; display: grid; place-items: center; color: rgba(255, 255, 255, 0.42); }
+.ws-user-settings:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.ws-user-settings .icon { width: 14px; height: 14px; }
+
+@media (max-width: 1280px) {
+  .ws-sidebar { width: 238px; }
+  .ws-topbar { padding: 0 16px; }
+}

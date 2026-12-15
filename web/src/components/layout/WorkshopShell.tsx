@@ -1,0 +1,153 @@
+import { useEffect, useMemo, useState } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Icon } from "@/components/ui/Icon";
+import { SidebarNotice } from "./SidebarNotice";
+import { SidebarUser } from "./SidebarUser";
+import { WorkspaceTopbar } from "./WorkspaceTopbar";
+import { assistantApi, collabApi, kbApi } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import type { Assistant, KnowledgeBase } from "@/types";
+
+interface ModuleNav {
+  key: "home" | "studio" | "kb" | "collab" | "agent";
+  label: string;
+  icon: string;
+  path: string;
+}
+
+interface RecentEntry {
+  key: string;
+  label: string;
+  meta: string;
+  icon: string;
+  tone: "app" | "kb";
+  path: string;
+}
+
+const MODULE_NAV: ModuleNav[] = [
+  { key: "home", label: "工作台", icon: "home", path: "/studio" },
+  { key: "studio", label: "工作室", icon: "bot", path: "/studio/workspace" },
+  { key: "kb", label: "知识库", icon: "book", path: "/studio/kb" },
+  { key: "collab", label: "协作", icon: "users", path: "/collab/contacts" },
+  { key: "agent", label: "Agent 工作台", icon: "spark", path: "/agent" },
+];
+
+/** 根据路由判断当前所在模块，用于侧栏高亮。 */
+function resolveSection(pathname: string): ModuleNav["key"] {
+  if (pathname === "/studio") return "home";
+  if (pathname.startsWith("/studio/kb")) return "kb";
+  if (pathname.startsWith("/collab")) return "collab";
+  if (pathname.startsWith("/agent")) return "agent";
+  return "studio";
+}
+
+/** 个人工坊及模块页的统一外壳：顶栏 + 深色模块侧栏 + 内容区。 */
+export function WorkshopShell() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const section = resolveSection(location.pathname);
+  const [recent, setRecent] = useState<RecentEntry[]>([]);
+  const [pendingRequests, setPendingRequests] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    /** 加载最近使用的应用/知识库与待处理好友申请数量。 */
+    const load = async () => {
+      try {
+        const [apps, kbs] = await Promise.all([
+          assistantApi.list().catch(() => [] as Assistant[]),
+          kbApi.list().catch(() => [] as KnowledgeBase[]),
+        ]);
+        const collab = await collabApi.listFriendRequests("incoming").catch(() => []);
+        if (!alive) return;
+        const appEntries: RecentEntry[] = [...apps]
+          .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+          .slice(0, 2)
+          .map((app) => ({
+            key: `app-${app.id}`,
+            label: app.name,
+            meta: `应用 · ${new Date(app.updated_at).toLocaleDateString("zh-CN")}`,
+            icon: "bot",
+            tone: "app",
+            path: `/studio/app/${app.id}/edit`,
+          }));
+        const kbEntries: RecentEntry[] = [...kbs]
+          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+          .slice(0, 2)
+          .map((kb) => ({
+            key: `kb-${kb.id}`,
+            label: kb.name,
+            meta: `知识库 · ${kb.doc_count} 篇文档`,
+            icon: "book",
+            tone: "kb",
+            path: `/studio/kb?kb=${kb.id}`,
+          }));
+        setRecent([...appEntries, ...kbEntries].slice(0, 4));
+        setPendingRequests(collab.length);
+      } catch {
+        // 侧栏辅助信息失败时静默降级，不阻塞主内容。
+      }
+    };
+    void load();
+    return () => { alive = false; };
+  }, []);
+
+  const recentItems = useMemo(() => recent, [recent]);
+
+  return (
+    <div className="ws-app">
+      <WorkspaceTopbar mode="workshop" />
+      <div className="ws-shell">
+        <aside className="ws-sidebar">
+          <div className="ws-side-inner">
+            <div className="ws-side-head">
+              <span className="ws-side-title">工作空间</span>
+              <span className="ws-side-local"><span className="dot" />本地运行</span>
+            </div>
+            <nav className="ws-module-nav" aria-label="个人工坊模块">
+              {MODULE_NAV.map((item) => (
+                <button
+                  type="button"
+                  key={item.key}
+                  className={cn("ws-module-item", section === item.key && "active")}
+                  aria-current={section === item.key ? "page" : undefined}
+                  onClick={() => navigate(item.path)}
+                >
+                  <span className="ws-module-ico"><Icon name={item.icon} size="sm" /></span>
+                  <span className="ws-module-name">{item.label}</span>
+                  {item.key === "collab" && pendingRequests > 0 ? <span className="ws-module-badge">{pendingRequests}</span> : null}
+                </button>
+              ))}
+            </nav>
+
+            <div className="ws-side-sep" />
+
+            <div className="ws-recent-head">最近使用</div>
+            <div className="ws-recent-list">
+              {recentItems.length === 0 ? (
+                <div className="ws-recent-empty">还没有最近使用的应用或知识库</div>
+              ) : recentItems.map((item) => (
+                <button type="button" key={item.key} className={cn("ws-recent-item", item.tone)} onClick={() => navigate(item.path)}>
+                  <span className="ws-recent-ico"><Icon name={item.icon} size="sm" /></span>
+                  <span className="ws-recent-copy">
+                    <span className="ws-recent-title">{item.label}</span>
+                    <span className="ws-recent-meta">{item.meta}</span>
+                  </span>
+                  <span className="ws-recent-more"><Icon name="chevron-right" size="sm" /></span>
+                </button>
+              ))}
+            </div>
+
+            <div className="ws-side-bottom">
+              <SidebarNotice />
+              <SidebarUser />
+            </div>
+          </div>
+        </aside>
+        <div className={cn("ws-content", (section === "collab" || section === "agent") && "ws-content-legacy")}>
+          <Outlet />
+        </div>
+      </div>
+    </div>
+  );
+}
