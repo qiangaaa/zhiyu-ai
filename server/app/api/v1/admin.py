@@ -1,6 +1,6 @@
 """管理端点：用户、邀请码与注册开关。"""
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,17 @@ from app.core.database import get_db
 from app.core.deps import get_current_admin
 from app.core.responses import BizError, ok
 from app.core.security import generate_password, hash_password
-from app.models import AuditLog, Notification, RegistrationInvite, User, UserSettings, Workspace
+from app.models import (
+    AuditLog,
+    FriendRequest,
+    Friendship,
+    Notification,
+    RegistrationInvite,
+    User,
+    UserBlock,
+    UserSettings,
+    Workspace,
+)
 from app.schemas.invite import (
     InviteCreate,
     InviteOut,
@@ -305,6 +315,15 @@ def delete_user(
     db.query(Workspace).filter_by(owner_id=user_id).delete()
     db.query(Notification).filter_by(user_id=user_id).delete()
     db.query(AuditLog).filter_by(actor_id=user_id).update({AuditLog.actor_id: None})
+    db.query(FriendRequest).filter(
+        or_(FriendRequest.from_user_id == user_id, FriendRequest.to_user_id == user_id)
+    ).delete(synchronize_session=False)
+    db.query(Friendship).filter(
+        or_(Friendship.user_a_id == user_id, Friendship.user_b_id == user_id)
+    ).delete(synchronize_session=False)
+    db.query(UserBlock).filter(
+        or_(UserBlock.blocker_id == user_id, UserBlock.blocked_id == user_id)
+    ).delete(synchronize_session=False)
     db.delete(user)
     audit_service.record(
         db, actor=admin, action="user.delete", target_type="user",

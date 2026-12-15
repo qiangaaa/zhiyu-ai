@@ -708,8 +708,14 @@ export function CollabPage() {
                 <div className="collab-info-sec">
                   <h4>更多</h4>
                   <button type="button" className="collab-text-link">查看历史文件</button>
-                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后续版本开放")}>屏蔽对方</button>
-                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后续版本开放")}>删除好友</button>
+                  <button
+                    type="button"
+                    className="collab-text-link collab-danger"
+                    onClick={() => blockedIds.has(activeFriend.id) ? void unblockFriend({ id: activeFriend.id, display_name: activeFriend.name }) : void blockFriend(activeFriend)}
+                  >
+                    {blockedIds.has(activeFriend.id) ? "解除屏蔽" : "屏蔽对方"}
+                  </button>
+                  <button type="button" className="collab-text-link collab-danger" onClick={() => void removeFriend(activeFriend)}>删除好友</button>
                 </div>
               </aside>
             )}

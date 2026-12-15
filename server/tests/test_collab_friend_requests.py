@@ -63,6 +63,10 @@ def test_search_and_friend_request_lifecycle(client, seeded_admin):
     assert client.post(f"{COLLAB}/friend-requests", json={"to_user_id": alice["id"]}, headers=bob_h).status_code == 409
     assert client.post(f"{COLLAB}/friend-requests", json={"to_user_id": alice["id"]}, headers=alice_h).status_code == 400
     assert client.post(f"{COLLAB}/friend-requests", json={"to_user_id": "missing-user"}, headers=alice_h).status_code == 404
+    # 附言超长由 Pydantic 拒绝。
+    assert client.post(
+        f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"], "message": "长" * 201}, headers=alice_h,
+    ).status_code == 422
 
     incoming = client.get(f"{COLLAB}/friend-requests", params={"direction": "incoming"}, headers=bob_h).json()["data"]
     outgoing = client.get(f"{COLLAB}/friend-requests", params={"direction": "outgoing"}, headers=alice_h).json()["data"]
@@ -85,7 +89,10 @@ def test_search_and_friend_request_lifecycle(client, seeded_admin):
     db = _db(client)
     try:
         from app.models import AuditLog
-        actions = {row.action for row in db.query(AuditLog).filter(AuditLog.target_type == "friend_request").all()}
+        audit_rows = db.query(AuditLog).filter(AuditLog.target_type == "friend_request").all()
+        actions = {row.action for row in audit_rows}
+        request_audit = next(row for row in audit_rows if row.action == "friend.request")
+        assert request_audit.target_id == request["id"]
     finally:
         db.close()
     assert {"friend.request", "friend.accept"} <= actions
@@ -103,6 +110,8 @@ def test_reject_cancel_and_permissions(client, seeded_admin):
     assert r1.status_code == 200
     rid1 = r1.json()["data"]["id"]
     assert client.post(f"{COLLAB}/friend-requests/{rid1}/accept", headers=alice_h).status_code == 403
+    # 非接收人不能拒绝。
+    assert client.post(f"{COLLAB}/friend-requests/{rid1}/reject", headers=alice_h).status_code == 403
     assert client.post(f"{COLLAB}/friend-requests/{rid1}/reject", headers=carol_h).status_code == 200
     rejected = client.get(
         f"{COLLAB}/friend-requests", params={"direction": "outgoing", "status": "rejected"}, headers=alice_h,
@@ -124,3 +133,107 @@ def test_reject_cancel_and_permissions(client, seeded_admin):
     assert pending == []
     assert client.get(f"{COLLAB}/friend-requests", params={"status": "bad"}, headers=carol_h).status_code == 400
     assert client.get(f"{COLLAB}/friend-requests").status_code == 401
+
+
+def test_search_excludes_disabled_and_system_accounts(client, seeded_admin):
+    admin = _admin_headers(client, seeded_admin)
+    alice = _create_user(client, admin, "search_alice", "搜索甲", "E2101")
+    alice_h = _login(client, "search_alice", "Init@12345")
+
+    disabled = client.post(ADMIN_USERS, json={
+        "username": "search_disabled", "display_name": "停用同事",
+        "employee_no": "E2102", "password": "Init@12345", "status": "disabled",
+    }, headers=admin)
+    assert disabled.status_code == 200, disabled.text
+    assert client.get(f"{COLLAB}/users/search", params={"q": "停用"}, headers=alice_h).json()["data"] == []
+
+    db = _db(client)
+    try:
+        from app.models import User
+        db.add(User(
+            id="sys-search-test", username="sys_search_test", display_name="系统搜索账号",
+            password_hash="!disabled!", role="system", status="active",
+        ))
+        db.commit()
+    finally:
+        db.close()
+    assert client.get(f"{COLLAB}/users/search", params={"q": "系统搜索"}, headers=alice_h).json()["data"] == []
+    assert alice["id"] != "sys-search-test"
+
+
+def test_admin_delete_user_cleans_collab_relations(client, seeded_admin):
+    admin = _admin_headers(client, seeded_admin)
+    alice = _create_user(client, admin, "delrel_alice", "删关系甲", "E2201")
+    bob = _create_user(client, admin, "delrel_bob", "删关系乙", "E2202")
+    alice_h = _login(client, "delrel_alice", "Init@12345")
+    bob_h = _login(client, "delrel_bob", "Init@12345")
+
+    sent = client.post(f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h)
+    assert sent.status_code == 200
+    assert client.post(f"{COLLAB}/friend-requests/{sent.json()['data']['id']}/accept", headers=bob_h).status_code == 200
+    assert client.post(f"{COLLAB}/blocks", json={"user_id": bob["id"]}, headers=alice_h).status_code == 200
+
+    deleted = client.delete(f"{ADMIN_USERS}/{bob['id']}", headers=admin)
+    assert deleted.status_code == 200, deleted.text
+
+    db = _db(client)
+    try:
+        from app.models import FriendRequest, Friendship, UserBlock
+        assert db.query(FriendRequest).filter(
+            (FriendRequest.from_user_id == bob["id"]) | (FriendRequest.to_user_id == bob["id"])
+        ).count() == 0
+        assert db.query(Friendship).filter(
+            (Friendship.user_a_id == bob["id"]) | (Friendship.user_b_id == bob["id"])
+        ).count() == 0
+        assert db.query(UserBlock).filter(
+            (UserBlock.blocker_id == bob["id"]) | (UserBlock.blocked_id == bob["id"])
+        ).count() == 0
+    finally:
+        db.close()
+    assert alice["id"] != bob["id"]
+
+
+def test_concurrent_duplicate_requests_only_one_pending(client, seeded_admin):
+    from concurrent.futures import ThreadPoolExecutor
+
+    admin = _admin_headers(client, seeded_admin)
+    _create_user(client, admin, "race_alice", "并发甲", "E2301")
+    bob = _create_user(client, admin, "race_bob", "并发乙", "E2302")
+    alice_h = _login(client, "race_alice", "Init@12345")
+
+    def send(_index: int):
+        return client.post(
+            f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(send, range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409], [
+        response.text for response in responses
+    ]
+    outgoing = client.get(
+        f"{COLLAB}/friend-requests", params={"direction": "outgoing"}, headers=alice_h,
+    ).json()["data"]
+    assert len(outgoing) == 1
+
+
+def test_concurrent_accept_returns_conflict(client, seeded_admin):
+    from concurrent.futures import ThreadPoolExecutor
+
+    admin = _admin_headers(client, seeded_admin)
+    _create_user(client, admin, "race2_alice", "并发丙", "E2401")
+    bob = _create_user(client, admin, "race2_bob", "并发丁", "E2402")
+    alice_h = _login(client, "race2_alice", "Init@12345")
+    bob_h = _login(client, "race2_bob", "Init@12345")
+    sent = client.post(f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h)
+    assert sent.status_code == 200
+    request_id = sent.json()["data"]["id"]
+
+    def accept(_index: int):
+        return client.post(f"{COLLAB}/friend-requests/{request_id}/accept", headers=bob_h)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(accept, range(2)))
+    assert sorted(response.status_code for response in responses) == [200, 409], [
+        response.text for response in responses
+    ]
