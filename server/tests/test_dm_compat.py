@@ -10,6 +10,7 @@ EXPECTED_TABLES = {
     "model_providers",
     "models",
     "notifications",
+    "system_notices",
     "audit_logs",
     "knowledge_bases",
     "documents",

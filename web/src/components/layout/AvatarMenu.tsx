@@ -26,6 +26,7 @@ export function AvatarMenu() {
     {open && <div className="avatar-menu">
       <div className="am-head"><b>{user?.display_name}</b><span>{user?.username}</span></div>
       {user?.role === "admin" && <button onClick={() => go("/admin/users")}><Icon name="shield" size="sm" />用户管理</button>}
+      {user?.role === "admin" && <button onClick={() => go("/admin/notices")}><Icon name="bell" size="sm" />系统公告</button>}
       <button onClick={() => go("/account")}><Icon name="user" size="sm" />用户中心</button>
       <button onClick={() => go("/settings")}><Icon name="settings" size="sm" />设置</button>
       <button onClick={signOut}><Icon name="logout" size="sm" />退出登录</button>

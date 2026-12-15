@@ -205,3 +205,23 @@ export interface RetrievalHit {
   score: number;
   score_kind?: "cosine" | "bm25" | "rrf" | "rerank";
 }
+
+export type SystemNoticeCategory = "update" | "maintenance" | "info";
+
+export interface SystemNotice {
+  id: string;
+  title: string;
+  category: SystemNoticeCategory;
+  summary: string;
+  content: string;
+  pinned: boolean;
+  published: boolean;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SystemNoticeInput = Pick<
+  SystemNotice,
+  "title" | "category" | "summary" | "content" | "pinned" | "published"
+>;

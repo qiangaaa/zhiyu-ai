@@ -13,6 +13,7 @@ from app.api.v1 import (
     retrieval,
     sessions,
     stats,
+    system_notices,
     user,
 )
 
@@ -30,4 +31,6 @@ api_router.include_router(sessions.router)
 api_router.include_router(general.router)
 api_router.include_router(general_admin.router)
 api_router.include_router(notifications.router)
+api_router.include_router(system_notices.router)
+api_router.include_router(system_notices.admin_router)
 api_router.include_router(placeholders.router)

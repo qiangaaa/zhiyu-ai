@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -8,6 +9,7 @@ import type { AdminUser } from "@/types";
 import { InviteSettings } from "./InviteSettings";
 
 export function UserAdminPage() {
+  const navigate = useNavigate();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
@@ -108,6 +110,7 @@ export function UserAdminPage() {
       <div><h2 style={{ margin: 0 }}>用户管理</h2><p className="sec-desc" style={{ marginTop: 6 }}>管理系统内所有本地账号、角色与状态。共 {users.length} 个用户。</p></div>
       <div className="head-actions" style={{ display: "flex", gap: 8 }}>
         <Button variant="ghost" size="sm" onClick={() => setShowInvites(true)}><Icon name="shield" size="sm" />注册设置</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate("/admin/notices")}><Icon name="bell" size="sm" />系统公告</Button>
         <Button variant="soft" size="sm" onClick={() => setCreating(true)}><Icon name="plus" size="sm" />新建用户</Button>
         <Button variant="ghost" size="sm" onClick={() => void load()}><Icon name="settings" size="sm" />刷新</Button>
       </div>

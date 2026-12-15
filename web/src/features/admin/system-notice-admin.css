@@ -1,0 +1,6 @@
+.notice-admin-modal{width:min(760px,94vw);max-height:90vh;overflow:auto}
+.notice-admin-row{display:flex;gap:16px;align-items:flex-start}
+.notice-admin-row .field{flex:1}
+.notice-admin-check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap;padding-top:26px}
+.notice-admin-content{width:100%;resize:vertical;min-height:180px;line-height:1.65;font-family:inherit}
+.notice-admin-summary{font-size:11px;color:var(--faint);margin-top:3px;max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -4,6 +4,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { RegisterPage } from "@/features/auth/RegisterPage";
 import { UserAdminPage } from "@/features/admin/UserAdminPage";
+import { SystemNoticeAdminPage } from "@/features/admin/SystemNoticeAdminPage";
 import { PortalPage } from "@/features/portal/PortalPage";
 import { StudioHomePage } from "@/features/studio/StudioHomePage";
 import { StudioWorkspacePage } from "@/features/studio/StudioWorkspacePage";
@@ -80,6 +81,7 @@ export function AppRouter() {
       <Route path="/account" element={<AccountPage />} />
       <Route path="/settings" element={<SettingsPage />} />
     <Route path="/admin/users" element={<RequireAdmin><UserAdminPage /></RequireAdmin>} />
+    <Route path="/admin/notices" element={<RequireAdmin><SystemNoticeAdminPage /></RequireAdmin>} />
     </Route>
     <Route path="/" element={<LandingRedirect />} />
     <Route path="*" element={<LandingRedirect />} />

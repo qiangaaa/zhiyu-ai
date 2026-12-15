@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -217,6 +217,16 @@ export const notificationApi = {
     request<NotificationPage>(`/notifications?unread_only=${unreadOnly}&page=${page}&page_size=${pageSize}`),
   read: (id: string) => request<NotificationItem>(`/notifications/${id}/read`, { method: "POST" }),
   readAll: () => request<{ updated: number }>("/notifications/read-all", { method: "POST" }),
+};
+
+export const systemNoticeApi = {
+  listPublished: () => request<SystemNotice[]>("/system-notices"),
+  adminList: () => request<SystemNotice[]>("/admin/system-notices"),
+  create: (body: SystemNoticeInput) =>
+    request<SystemNotice>("/admin/system-notices", { method: "POST", body: JSON.stringify(body) }),
+  update: (id: string, body: Partial<SystemNoticeInput>) =>
+    request<SystemNotice>(`/admin/system-notices/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  remove: (id: string) => request<null>(`/admin/system-notices/${id}`, { method: "DELETE" }),
 };
 
 export const generalApi = {
