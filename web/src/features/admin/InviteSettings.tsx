@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { adminApi } from "@/lib/api";
 import type { RegistrationInvite, RegistrationSettings } from "@/types";
@@ -109,12 +110,18 @@ export function InviteSettings({ onClose }: Props) {
         <div className="modal" onClick={(e) => e.stopPropagation()}>
           <h3 style={{ marginTop: 0 }}>生成邀请码</h3>
           <div className="field"><label>备注（选填）</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：研发部 12 月批次" autoFocus /></div>
-          <div className="field"><label>可用次数</label><select className="select" value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))}>
-            <option value={1}>1 次（一次性）</option><option value={5}>5 次</option><option value={20}>20 次</option><option value={1000}>不限</option>
-          </select></div>
-          <div className="field"><label>有效期</label><select className="select" value={expiresDays} onChange={(e) => setExpiresDays(e.target.value === "" ? "" : Number(e.target.value))}>
-            <option value={1}>1 天</option><option value={7}>7 天</option><option value={30}>30 天</option><option value="">永久有效</option>
-          </select></div>
+          <div className="field"><label>可用次数</label><Select
+            value={String(maxUses)}
+            ariaLabel="邀请码可用次数"
+            options={[{ value: "1", label: "1 次（一次性）" }, { value: "5", label: "5 次" }, { value: "20", label: "20 次" }, { value: "1000", label: "不限" }]}
+            onChange={(value) => setMaxUses(Number(value))}
+          /></div>
+          <div className="field"><label>有效期</label><Select
+            value={String(expiresDays)}
+            ariaLabel="邀请码有效期"
+            options={[{ value: "1", label: "1 天" }, { value: "7", label: "7 天" }, { value: "30", label: "30 天" }, { value: "", label: "永久有效" }]}
+            onChange={(value) => setExpiresDays(value === "" ? "" : Number(value))}
+          /></div>
           <div className="modal-actions"><Button variant="ghost" onClick={() => setCreating(false)}>取消</Button><Button onClick={() => void generate()}>生成</Button></div>
         </div>
       </div>}

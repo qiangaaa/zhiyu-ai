@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { useSSE } from "@/hooks/useSSE";
 import { assistantApi, kbApi, modelApi } from "@/lib/api";
@@ -194,8 +195,15 @@ export function StudioEditorPage() {
         <div className="field"><label>描述</label><input className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
         <div className="field"><label>系统提示词</label><textarea className="prompt-textarea" value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} /></div>
         <div className="editor-subtitle">模型</div>
-        <select className="select" value={form.model_id} onChange={(e) => {
-          const modelId = e.target.value;
+        <Select
+          value={form.model_id}
+          ariaLabel="选择模型"
+          placeholder="请选择模型"
+          options={[
+            { value: "", label: "请选择模型" },
+            ...models.map((m) => ({ value: m.id, label: m.display_name || m.model_name })),
+          ]}
+          onChange={(modelId) => {
           setForm({ ...form, model_id: modelId });
           const selected = models.find((m) => m.id === modelId);
           if (selected) {
@@ -204,10 +212,8 @@ export function StudioEditorPage() {
             setParamBaseline(defaults);
             setParamErrors({});
           }
-        }}>
-          <option value="">请选择模型</option>
-          {models.map((m) => <option key={m.id} value={m.id}>{m.display_name || m.model_name}</option>)}
-        </select>
+          }}
+        />
         <div className="editor-subtitle">参数（默认显示当前生效值，修改后即为应用自定义）</div>
         <button className="link" onClick={() => {
           const defaults = paramsFromModel(models.find((m) => m.id === form.model_id)?.params);
@@ -242,7 +248,7 @@ export function StudioEditorPage() {
         </div>
         <div className="composer">
           <div className="composer-box">
-            <textarea placeholder="输入问题，测试助手的回答效果…" value={question} onChange={(e) => setQuestion(e.target.value)} />
+            <textarea placeholder="输入问题，测试助手的回答效果…（Enter 换行，点击发送按钮）" value={question} onChange={(e) => setQuestion(e.target.value)} />
             <div className="composer-tools">
               <button className="send-btn" disabled={streaming || !question.trim()} onClick={() => void runPreview()}><Icon name="send" size="sm" /></button>
               {streaming && <button className="link" onClick={abort}>停止</button>}

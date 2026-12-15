@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { adminApi } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
@@ -126,10 +127,14 @@ export function UserAdminPage() {
               <td>{u.display_name}</td>
               <td>{[u.department, u.employee_no].filter(Boolean).join(" / ") || "—"}</td>
               <td>
-                <select className="select admin-select" value={u.role} disabled={u.id === current?.id}
-                  onChange={(e) => void patch(u.id, { role: e.target.value as "admin" | "member" })}>
-                  <option value="admin">管理员</option><option value="member">成员</option>
-                </select>
+                <Select
+                  className="admin-role-select"
+                  value={u.role}
+                  disabled={u.id === current?.id}
+                  ariaLabel={`${u.username} 的角色`}
+                  options={[{ value: "admin", label: "管理员" }, { value: "member", label: "成员" }]}
+                  onChange={(value) => void patch(u.id, { role: value as "admin" | "member" })}
+                />
               </td>
               <td>
                 <span className={`status-dot ${u.status === "active" ? "on" : "off"}`} />
@@ -193,9 +198,12 @@ export function UserAdminPage() {
           <div className="field"><label>部门</label><input className="input" value={createForm.department} onChange={(e) => setCreateForm({ ...createForm, department: e.target.value })} /></div>
           <div className="field"><label>工号</label><input className="input" value={createForm.employee_no} onChange={(e) => setCreateForm({ ...createForm, employee_no: e.target.value })} placeholder="不可重复" /></div>
           <div className="field"><label>内线分机</label><input className="input" value={createForm.phone_ext} onChange={(e) => setCreateForm({ ...createForm, phone_ext: e.target.value })} /></div>
-          <div className="field"><label>角色</label><select className="select" value={createForm.role} onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as "admin" | "member" })}>
-            <option value="member">成员</option><option value="admin">管理员</option>
-          </select></div>
+          <div className="field"><label>角色</label><Select
+            value={createForm.role}
+            ariaLabel="新用户角色"
+            options={[{ value: "member", label: "成员" }, { value: "admin", label: "管理员" }]}
+            onChange={(value) => setCreateForm({ ...createForm, role: value as "admin" | "member" })}
+          /></div>
         </div>
         <div className="field"><label>初始密码（留空自动生成）</label><input className="input" type="password" value={createForm.password} onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })} placeholder="留空则由系统生成" /></div>
         <div className="modal-actions"><Button variant="ghost" onClick={() => setCreating(false)}>取消</Button><Button onClick={() => void doCreate()}>创建</Button></div>

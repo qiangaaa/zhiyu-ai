@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { MarkdownText } from "@/components/common/MarkdownText";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { useSSE } from "@/hooks/useSSE";
 import { useAuth } from "@/hooks/useAuth";
@@ -251,10 +252,14 @@ export function ChatPage() {
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
           }} />
         <div className="gc-tools">
-          <select className="select model-select" value={modelId} onChange={(e) => setModelId(e.target.value)}>
-            {selectable.length === 0 && <option value="">暂无可用模型</option>}
-            {selectable.map((m) => <option key={m.id} value={m.id}>{m.display_name || m.model_name}</option>)}
-          </select>
+          <Select
+            className="chat-model-select"
+            value={modelId}
+            onChange={setModelId}
+            placeholder="暂无可用模型"
+            ariaLabel="选择对话模型"
+            options={selectable.map((m) => ({ value: m.id, label: m.display_name || m.model_name }))}
+          />
           <button className={`tool-pill ${thinking ? "on" : ""}`} onClick={() => setThinking((prev) => !prev)}
             disabled={!activeModel?.supports_thinking}
             aria-pressed={thinking} title={activeModel?.supports_thinking ? "开启后模型会先输出思考过程" : "当前模型不支持深度思考"}>
@@ -271,19 +276,22 @@ export function ChatPage() {
     </div>
 
     {showHistory && <div className="modal-backdrop" onClick={() => setShowHistory(false)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal history-modal" onClick={(e) => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>历史记录</h3>
         <p className="sec-desc">选择一段旧会话继续对话，系统会保留此前的记忆。</p>
-        <div style={{ maxHeight: 360, overflowY: "auto" }}>
+        <div className="history-list">
           {sessions.length === 0 ? <p className="sec-desc">暂无历史会话</p> : sessions.map((s) => (
-            <div className="info-item" key={s.id}>
-              <span className="k"><b>{s.title}</b><br /><span className="text-sm faint">
-                {new Date(s.last_active_at).toLocaleString("zh-CN")} · {s.message_count} 条消息{s.summary ? " · 已压缩" : ""}
-              </span></span>
-              <span className="v" style={{ display: "flex", gap: 10 }}>
+            <div className="history-item" key={s.id}>
+              <div className="history-main">
+                <b className="history-title" title={s.title || "新对话"}>{s.title || "新对话"}</b>
+                <span className="history-meta">
+                  {new Date(s.last_active_at).toLocaleString("zh-CN")} · {s.message_count} 条消息{s.summary ? " · 已压缩" : ""}
+                </span>
+              </div>
+              <div className="history-actions">
                 <button className="link" onClick={() => void openSession(s)}>打开</button>
-                <button className="link" onClick={() => void removeSession(s)}>删除</button>
-              </span>
+                <button className="link danger" onClick={() => void removeSession(s)}>删除</button>
+              </div>
             </div>
           ))}
         </div>

@@ -3,6 +3,7 @@ import type { KeyboardEvent } from "react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 import {
@@ -132,11 +133,13 @@ export function AgentWorkbenchPage() {
       >
         <label className="ag-device-wrap">
           <span>执行设备</span>
-          <select className="ag-device-select" value={deviceId} onChange={(event) => setDeviceId(event.target.value)}>
-            {agentDevices.map((item) => (
-              <option value={item.id} key={item.id}>{item.name}</option>
-            ))}
-          </select>
+          <Select
+            className="ag-device-select"
+            value={deviceId}
+            onChange={setDeviceId}
+            ariaLabel="执行设备"
+            options={agentDevices.map((item) => ({ value: item.id, label: item.name }))}
+          />
           <span className={cn("ag-device-status", device?.online && "on")}>{device?.online ? "在线" : "离线"}</span>
         </label>
         <Button variant="ghost" onClick={() => toast("任务历史将在后端接入后开放（演示）")}>

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { systemNoticeApi } from "@/lib/api";
 import type { SystemNotice, SystemNoticeCategory, SystemNoticeInput } from "@/types";
@@ -168,9 +169,12 @@ export function SystemNoticeAdminPage() {
         <p className="sec-desc">{editing ? "保存并发布会立即更新所有用户的系统通告。" : "可以先保存为草稿，确认后发布。"}</p>
         <div className="field"><label>标题</label><input className="input" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="例如：计划停机维护通知" autoFocus /></div>
         <div className="notice-admin-row">
-          <div className="field"><label>类型</label><select className="select" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as SystemNoticeCategory })}>
-            {NOTICE_CATEGORIES.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
-          </select></div>
+          <div className="field"><label>类型</label><Select
+            value={form.category}
+            ariaLabel="公告类型"
+            options={NOTICE_CATEGORIES.map((item) => ({ value: item.value, label: item.label }))}
+            onChange={(value) => setForm({ ...form, category: value as SystemNoticeCategory })}
+          /></div>
           <label className="notice-admin-check"><input type="checkbox" checked={form.pinned} onChange={(event) => setForm({ ...form, pinned: event.target.checked })} />置顶显示</label>
         </div>
         <div className="field"><label>摘要（可留空，自动取正文前 160 字）</label><input className="input" value={form.summary} onChange={(event) => setForm({ ...form, summary: event.target.value })} maxLength={500} /></div>

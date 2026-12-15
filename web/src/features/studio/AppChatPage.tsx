@@ -192,12 +192,7 @@ export function AppChatPage() {
     </div>
     <div className="composer-area">
       <div className="general-composer">
-        <textarea placeholder="给应用发送消息，Shift + Enter 换行" value={draft} onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // B2：输入法选词中的 Enter 是「上屏」不是发送，必须放行给输入法。
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
-          }} />
+        <textarea placeholder="给应用发送消息，Enter 换行；点击右侧按钮发送" value={draft} onChange={(e) => setDraft(e.target.value)} />
         <div className="gc-tools">
           <button className="send-btn" disabled={streaming || !draft.trim()} onClick={() => void send()}><Icon name="send" size="sm" /></button>
           {streaming && <button className="link" onClick={abort}>停止</button>}
@@ -207,16 +202,21 @@ export function AppChatPage() {
     </div>
 
     {showHistory && <div className="modal-backdrop" onClick={() => setShowHistory(false)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal history-modal" onClick={(e) => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>历史记录</h3>
         <p className="sec-desc">选择一段旧会话继续对话，系统会保留此前的记忆。</p>
-        <div style={{ maxHeight: 360, overflowY: "auto" }}>
+        <div className="history-list">
           {sessions.length === 0 ? <p className="sec-desc">暂无历史会话</p> : sessions.map((s) => (
-            <div className="info-item" key={s.id}>
-              <span className="k"><b>{s.title}</b><br /><span className="text-sm faint">
-                {new Date(s.last_active_at).toLocaleString("zh-CN")} · {s.message_count} 条消息{s.summary ? " · 已压缩" : ""}
-              </span></span>
-              <span className="v"><button className="link" onClick={() => void openSession(s)}>打开</button></span>
+            <div className="history-item" key={s.id}>
+              <div className="history-main">
+                <b className="history-title" title={s.title || "新对话"}>{s.title || "新对话"}</b>
+                <span className="history-meta">
+                  {new Date(s.last_active_at).toLocaleString("zh-CN")} · {s.message_count} 条消息{s.summary ? " · 已压缩" : ""}
+                </span>
+              </div>
+              <div className="history-actions">
+                <button className="link" onClick={() => void openSession(s)}>打开</button>
+              </div>
             </div>
           ))}
         </div>
