@@ -22,7 +22,8 @@ EXPECTED_TABLES = {
     "notifications", "audit_logs", "knowledge_bases", "documents", "document_chunks",
     "task_records", "general_kb_categories", "registration_invites", "app_settings",
     "assistants", "assistant_kb_bindings", "conversations", "messages",
-    "conversation_summaries", "message_references",
+    "conversation_summaries", "message_references", "system_notices",
+    "friend_requests", "friendships", "user_blocks",
 }
 results: list[tuple[str, bool, str]] = []
 
@@ -46,7 +47,7 @@ def main() -> int:
         check("会话时区为 UTC", str(tz).upper() == "UTC", f"timezone={tz}")
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
-        check("迁移版本 0010_general_kb", ver == "0010_general_kb", f"version={ver}")
+        check("迁移版本 0013_collab_user_blocks", ver == "0013_collab_user_blocks", f"version={ver}")
 
         tables = set(inspect(conn).get_table_names())
         missing = EXPECTED_TABLES - tables

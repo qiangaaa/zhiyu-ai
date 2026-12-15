@@ -9,7 +9,10 @@ from app import models  # noqa: F401
 
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# 允许测试/运维显式传入 sqlalchemy.url（例如 PG 集成测试）；
+# 配置文件为空时仍回退到应用 .env 中的 DATABASE_URL。
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", settings.database_url)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 target_metadata = Base.metadata

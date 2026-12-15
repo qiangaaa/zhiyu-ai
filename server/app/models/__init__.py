@@ -7,7 +7,7 @@ from app.models.assistant import (
     MessageReference,
 )
 from app.models.audit import AuditLog
-from app.models.collab import FriendRequest, Friendship
+from app.models.collab import FriendRequest, Friendship, UserBlock
 from app.models.document import Document, DocumentChunk, KnowledgeBase, TaskRecord
 from app.models.general_kb import GeneralKbCategory
 from app.models.registration import AppSetting, RegistrationInvite
@@ -22,7 +22,7 @@ __all__ = [
     "User", "UserSettings", "Workspace", "ModelProvider", "Model", "Notification", "AuditLog",
     "KnowledgeBase", "Document", "DocumentChunk", "TaskRecord", "GeneralKbCategory",
     "RegistrationInvite", "AppSetting", "SystemNotice",
-    "FriendRequest", "Friendship",
+    "FriendRequest", "Friendship", "UserBlock",
     "Assistant", "AssistantKbBinding", "Conversation", "ConversationSummary",
     "Message", "MessageReference",
 ]

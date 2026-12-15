@@ -9,9 +9,11 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.request_ip import client_ip
 from app.core.responses import BizError, ok
-from app.models import FriendRequest, Friendship, User
+from app.models import FriendRequest, Friendship, User, UserBlock
 from app.schemas.collab import (
+    BlockCreate,
     CollabFriendOut,
+    CollabBlockOut,
     CollabUserBrief,
     FriendRequestCreate,
     FriendRequestDirection,
@@ -73,6 +75,25 @@ def _friendship(db: Session, a: str, b: str) -> Friendship | None:
     ).scalar_one_or_none()
 
 
+def _is_blocked(db: Session, blocker_id: str, blocked_id: str) -> bool:
+    return db.execute(
+        select(UserBlock.id).where(
+            UserBlock.blocker_id == blocker_id, UserBlock.blocked_id == blocked_id
+        )
+    ).first() is not None
+
+
+def _block_out(db: Session, block: UserBlock) -> dict | None:
+    blocked = db.get(User, block.blocked_id)
+    if blocked is None:
+        return None
+    return CollabBlockOut(
+        id=block.id,
+        user=_user_brief(blocked),
+        created_at=block.created_at,
+    ).model_dump(mode="json")
+
+
 @router.get("/users/search")
 def search_users(
     q: str = Query(default="", max_length=64),
@@ -115,6 +136,10 @@ def create_friend_request(
         raise BizError(400, "不能添加自己为好友")
     if _friendship(db, user.id, target.id) is not None:
         raise BizError(409, "你们已经是好友")
+    if _is_blocked(db, user.id, target.id):
+        raise BizError(403, "你已屏蔽对方，请先解除屏蔽")
+    if _is_blocked(db, target.id, user.id):
+        raise BizError(403, "对方已将你屏蔽，无法发送好友申请")
     pending = db.execute(
         select(FriendRequest).where(
             FriendRequest.status == "pending",
@@ -187,6 +212,8 @@ def accept_friend_request(
         raise BizError(403, "只能处理发给自己的好友申请")
     if row.status != "pending":
         raise BizError(409, "好友申请已处理")
+    if _is_blocked(db, row.from_user_id, row.to_user_id) or _is_blocked(db, row.to_user_id, row.from_user_id):
+        raise BizError(403, "当前无法添加对方为好友")
     if _friendship(db, row.from_user_id, row.to_user_id) is None:
         left, right = _pair(row.from_user_id, row.to_user_id)
         db.add(Friendship(user_a_id=left, user_b_id=right))
@@ -262,3 +289,101 @@ def list_friends(
     ).scalars().all()
     items = [_friend_out(db, row, user.id) for row in rows]
     return ok([item for item in items if item is not None])
+
+
+@router.delete("/friends/{user_id}")
+def delete_friend(
+    user_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    friendship = _friendship(db, user.id, user_id)
+    if friendship is None:
+        raise BizError(404, "对方不是你的好友")
+    db.delete(friendship)
+    audit_service.record(
+        db, actor=user, action="friend.delete", target_type="friend",
+        target_id=user_id, detail={"friendship_id": friendship.id},
+        ip=client_ip(request),
+    )
+    db.commit()
+    return ok(None, "好友已删除")
+
+
+@router.get("/blocks")
+def list_blocks(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    rows = db.execute(
+        select(UserBlock).where(UserBlock.blocker_id == user.id).order_by(UserBlock.created_at.desc())
+    ).scalars().all()
+    items = [_block_out(db, row) for row in rows]
+    return ok([item for item in items if item is not None])
+
+
+@router.post("/blocks")
+def block_user(
+    payload: BlockCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    target = db.get(User, payload.user_id.strip())
+    if target is None or target.status != "active" or target.role == "system":
+        raise BizError(404, "用户不存在或不可屏蔽")
+    if target.id == user.id:
+        raise BizError(400, "不能屏蔽自己")
+    existing = db.execute(
+        select(UserBlock).where(
+            UserBlock.blocker_id == user.id, UserBlock.blocked_id == target.id
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        block = UserBlock(blocker_id=user.id, blocked_id=target.id)
+        db.add(block)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        pending = db.execute(
+            select(FriendRequest).where(
+                FriendRequest.status == "pending",
+                or_(
+                    and_(FriendRequest.from_user_id == user.id, FriendRequest.to_user_id == target.id),
+                    and_(FriendRequest.from_user_id == target.id, FriendRequest.to_user_id == user.id),
+                ),
+            )
+        ).scalars().all()
+        for row in pending:
+            row.status = "cancelled"
+            row.handled_at = now
+        audit_service.record(
+            db, actor=user, action="friend.block", target_type="friend",
+            target_id=target.id, ip=client_ip(request),
+        )
+        db.commit()
+        db.refresh(block)
+        existing = block
+    return ok(_block_out(db, existing))
+
+
+@router.delete("/blocks/{user_id}")
+def unblock_user(
+    user_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    block = db.execute(
+        select(UserBlock).where(
+            UserBlock.blocker_id == user.id, UserBlock.blocked_id == user_id
+        )
+    ).scalar_one_or_none()
+    if block is None:
+        raise BizError(404, "未屏蔽该用户")
+    db.delete(block)
+    audit_service.record(
+        db, actor=user, action="friend.unblock", target_type="friend",
+        target_id=user_id, ip=client_ip(request),
+    )
+    db.commit()
+    return ok(None, "已解除屏蔽")

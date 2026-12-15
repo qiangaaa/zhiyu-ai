@@ -48,3 +48,21 @@ class Friendship(IdMixin, Base):
     __table_args__ = (
         UniqueConstraint("user_a_id", "user_b_id", name="uq_friendships_pair"),
     )
+
+
+class UserBlock(IdMixin, Base):
+    """单向屏蔽关系；blocker 屏蔽 blocked 后，对方不能再发申请/消息。"""
+
+    __tablename__ = "user_blocks"
+
+    blocker_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    blocked_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("blocker_id", "blocked_id", name="uq_user_blocks_pair"),
+    )

@@ -46,7 +46,7 @@ def test_pg_migration_and_types(pg_engine):
 
     with pg_engine.connect() as conn:
         assert conn.execute(text("show timezone")).scalar().upper() == "UTC"
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0010_general_kb"
+        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0013_collab_user_blocks"
 
         insp = inspect(conn)
         cols = {c["name"]: c for c in insp.get_columns("document_chunks")}
@@ -56,6 +56,14 @@ def test_pg_migration_and_types(pg_engine):
         assert "TIMESTAMP" in created and "TIME ZONE" not in created
         gk_cols = {c["name"]: c for c in insp.get_columns("general_kb_categories")}
         assert "BOOLEAN" in str(gk_cols["enabled"]["type"]).upper()
+        for table in ("friend_requests", "friendships", "user_blocks"):
+            assert table in insp.get_table_names()
+        block_cols = {c["name"] for c in insp.get_columns("user_blocks")}
+        assert {"blocker_id", "blocked_id", "created_at"} <= block_cols
+        block_uniques = {
+            tuple(item["column_names"]) for item in insp.get_unique_constraints("user_blocks")
+        }
+        assert ("blocker_id", "blocked_id") in block_uniques
 
 
 def test_pg_transaction_rollback_and_json(pg_engine):
@@ -85,6 +93,48 @@ def test_pg_transaction_rollback_and_json(pg_engine):
             "select notification_config from user_settings where user_id = :id"
         ), {"id": user_id}).scalar()
         assert '"notify": true' in (cfg or "")
+    finally:
+        trans.rollback()
+        conn.close()
+
+
+def test_pg_m1_friend_relationship_chain(pg_engine):
+    """M1 关系链在 PG 上的真实写入：好友申请、好友关系、屏蔽，事务回滚不污染。"""
+    conn = pg_engine.connect()
+    trans = conn.begin()
+    try:
+        a, b = str(uuid.uuid4()), str(uuid.uuid4())
+        for user_id in (a, b):
+            conn.execute(text(
+                "insert into users (id, username, display_name, password_hash, role, status, created_at) "
+                "values (:id, :name, 'PG好友测试', '!test!', 'member', 'active', current_timestamp)"
+            ), {"id": user_id, "name": f"__pg_m1_{user_id[:8]}"})
+        request_id = str(uuid.uuid4())
+        friendship_id = str(uuid.uuid4())
+        block_id = str(uuid.uuid4())
+        conn.execute(text(
+            "insert into friend_requests "
+            "(id, from_user_id, to_user_id, message, status, created_at, handled_at) "
+            "values (:id, :a, :b, 'pg test', 'accepted', current_timestamp, current_timestamp)"
+        ), {"id": request_id, "a": a, "b": b})
+        conn.execute(text(
+            "insert into friendships (id, user_a_id, user_b_id, created_at) "
+            "values (:id, :left, :right, current_timestamp)"
+        ), {"id": friendship_id, "left": min(a, b), "right": max(a, b)})
+        conn.execute(text(
+            "insert into user_blocks (id, blocker_id, blocked_id, created_at) "
+            "values (:id, :blocker, :blocked, current_timestamp)"
+        ), {"id": block_id, "blocker": a, "blocked": b})
+
+        assert conn.execute(text(
+            "select status from friend_requests where id = :id"
+        ), {"id": request_id}).scalar() == "accepted"
+        assert conn.execute(text(
+            "select count(*) from friendships where user_a_id = :left and user_b_id = :right"
+        ), {"left": min(a, b), "right": max(a, b)}).scalar() == 1
+        assert conn.execute(text(
+            "select count(*) from user_blocks where blocker_id = :a and blocked_id = :b"
+        ), {"a": a, "b": b}).scalar() == 1
     finally:
         trans.rollback()
         conn.close()

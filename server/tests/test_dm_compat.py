@@ -13,6 +13,7 @@ EXPECTED_TABLES = {
     "system_notices",
     "friend_requests",
     "friendships",
+    "user_blocks",
     "audit_logs",
     "knowledge_bases",
     "documents",
