@@ -16,6 +16,7 @@ import { GeneralKbAdminPage } from "@/features/chat/GeneralKbAdminPage";
 import { AccountPage } from "@/features/account/AccountPage";
 import { CollabPage } from "@/features/collab/CollabPage";
 import { AgentWorkbenchPage } from "@/features/agent/AgentWorkbenchPage";
+import { FEATURES } from "@/config/features";
 import { useAuth } from "@/hooks/useAuth";
 import { landingPath } from "@/lib/landing";
 
@@ -66,14 +67,14 @@ export function AppRouter() {
       <Route path="/studio/create" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/edit" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/chat" element={<AppChatPage />} />
-      <Route path="/collab" element={<CollabPage />} />
-      <Route path="/collab/chats" element={<CollabPage />} />
-      <Route path="/collab/chats/:conversationId" element={<CollabPage />} />
-      <Route path="/collab/contacts" element={<CollabPage />} />
-      <Route path="/agent" element={<AgentWorkbenchPage />} />
-      <Route path="/agent/tasks/:taskId" element={<AgentWorkbenchPage />} />
-      <Route path="/agent/builder" element={<Navigate to="/agent" replace />} />
-      <Route path="/agent/builder/:agentId" element={<Navigate to="/agent" replace />} />
+      {FEATURES.collab && <Route path="/collab" element={<CollabPage />} />}
+      {FEATURES.collab && <Route path="/collab/chats" element={<CollabPage />} />}
+      {FEATURES.collab && <Route path="/collab/chats/:conversationId" element={<CollabPage />} />}
+      {FEATURES.collab && <Route path="/collab/contacts" element={<CollabPage />} />}
+      {FEATURES.agent && <Route path="/agent" element={<AgentWorkbenchPage />} />}
+      {FEATURES.agent && <Route path="/agent/tasks/:taskId" element={<AgentWorkbenchPage />} />}
+      {FEATURES.agent && <Route path="/agent/builder" element={<Navigate to="/agent" replace />} />}
+      {FEATURES.agent && <Route path="/agent/builder/:agentId" element={<Navigate to="/agent" replace />} />}
       <Route path="/chat" element={<ChatPage />} />
       <Route path="/chat/knowledge" element={<RequireAdmin><GeneralKbAdminPage /></RequireAdmin>} />
       <Route path="/account" element={<AccountPage />} />
