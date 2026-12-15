@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin,
     assistants,
+    collab,
     auth,
     general,
     general_admin,
@@ -31,6 +32,7 @@ api_router.include_router(sessions.router)
 api_router.include_router(general.router)
 api_router.include_router(general_admin.router)
 api_router.include_router(notifications.router)
+api_router.include_router(collab.router)
 api_router.include_router(system_notices.router)
 api_router.include_router(system_notices.admin_router)
 api_router.include_router(placeholders.router)

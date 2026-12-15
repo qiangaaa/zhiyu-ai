@@ -11,6 +11,8 @@ EXPECTED_TABLES = {
     "models",
     "notifications",
     "system_notices",
+    "friend_requests",
+    "friendships",
     "audit_logs",
     "knowledge_bases",
     "documents",
