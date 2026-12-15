@@ -108,6 +108,10 @@ def test_general_chat_streams_and_persists(client, general_env, monkeypatch):
     assert payload["temperature"] == 0.7 and payload["max_tokens"] == 2048
     assert payload["model"] == "plain-chat"
     assert all(m["role"] in {"user", "assistant", "system"} for m in payload["messages"])
+    assert any(
+        m["role"] == "system" and "默认使用简体中文回答" in m["content"]
+        for m in payload["messages"]
+    )
     assert not any("知识库" in m["content"] for m in payload["messages"])
     assert "chat_template_kwargs" not in payload
 

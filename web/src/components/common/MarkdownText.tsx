@@ -30,10 +30,10 @@ function parseLink(token: string): { label: string; url: string } | null {
   return match ? { label: match[1], url: match[2] } : null;
 }
 
-/** 解析行内标记：图片、链接、**粗体**、`代码`；不处理嵌套（长文场景够用）。 */
+/** 解析行内标记：图片、链接、**粗体**、`代码`、模型表格里常见的 <br> 换行。 */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`)/g;
+  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|<br\s*\/?>)/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -69,6 +69,8 @@ function renderInline(text: string): ReactNode[] {
       } else {
         nodes.push(link ? link.label : token);
       }
+    } else if (/^<br\s*\/?>$/i.test(token)) {
+      nodes.push(<br key={key++} />);
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else {

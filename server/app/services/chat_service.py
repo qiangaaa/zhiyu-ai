@@ -39,6 +39,13 @@ from app.services.compact_service import KEEP_RECENT_TURNS
 
 logger = logging.getLogger("zhiyu.chat")
 
+# 通用对话始终注入的语言约束，避免模型无约束地混用英文单词。
+GENERAL_LANGUAGE_SYSTEM_PROMPT = (
+    "你是本单位内部 AI 助手。默认使用简体中文回答；"
+    "除必要的专有名词、代码、文件名、命令、缩写，或用户明确要求其他语言外，"
+    "不要使用英文单词或整句英文。"
+)
+
 
 def ensure_upstream_ready(db: Session, assistant: Assistant) -> None:
     """前置校验：模型与供应商可用；在返回 StreamingResponse 之前调用。
@@ -427,6 +434,7 @@ def _build_general_messages(
     messages: list[dict] = []
     if knowledge_system:
         messages.append({"role": "system", "content": knowledge_system})
+    messages.append({"role": "system", "content": GENERAL_LANGUAGE_SYSTEM_PROMPT})
     if conversation.summary:
         messages.append({
             "role": "system",

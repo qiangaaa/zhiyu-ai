@@ -110,10 +110,11 @@ def test_build_messages_keeps_chronological_order(monkeypatch):
         _FakeConversation(), "本轮问题", refs=[],
     )
     # system + 正序历史 + 本轮提问
-    assert [m["role"] for m in messages] == [
-        "system", "user", "assistant", "user", "assistant", "user",
+    dialog = [m for m in messages if m["role"] in {"user", "assistant"}]
+    assert [m["role"] for m in dialog] == [
+        "user", "assistant", "user", "assistant", "user",
     ]
-    assert [m["content"] for m in messages[1:-1]] == ["问1", "答1", "问2", "答2"]
+    assert [m["content"] for m in dialog[:-1]] == ["问1", "答1", "问2", "答2"]
 
 
 def test_build_messages_keeps_newest_when_budget_tight(monkeypatch):
@@ -230,10 +231,11 @@ def test_build_general_messages_keeps_chronological_order():
     messages = _build_general_messages(
         _FakeDb(lambda _stmt: _FakeResult(desc)), conversation, "本轮问题",
     )
-    assert [m["role"] for m in messages] == [
-        "system", "user", "assistant", "user", "assistant", "user",
+    dialog = [m for m in messages if m["role"] in {"user", "assistant"}]
+    assert [m["role"] for m in dialog] == [
+        "user", "assistant", "user", "assistant", "user",
     ]
-    assert [m["content"] for m in messages[1:-1]] == ["问1", "答1", "问2", "答2"]
+    assert [m["content"] for m in dialog[:-1]] == ["问1", "答1", "问2", "答2"]
 
 
 def test_build_general_messages_keeps_newest_when_budget_tight():
