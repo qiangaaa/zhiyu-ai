@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -246,6 +246,12 @@ export const collabApi = {
   cancelFriendRequest: (id: string) =>
     request<CollabFriendRequestItem>(`/collab/friend-requests/${id}/cancel`, { method: "POST" }),
   friends: () => request<CollabFriendRelation[]>("/collab/friends"),
+  deleteFriend: (userId: string) => request<null>(`/collab/friends/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+  blocks: () => request<CollabBlockItem[]>("/collab/blocks"),
+  blockUser: (userId: string) =>
+    request<CollabBlockItem>("/collab/blocks", { method: "POST", body: JSON.stringify({ user_id: userId }) }),
+  unblockUser: (userId: string) =>
+    request<null>(`/collab/blocks/${encodeURIComponent(userId)}`, { method: "DELETE" }),
 };
 
 export const generalApi = {

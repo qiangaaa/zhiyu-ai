@@ -252,3 +252,9 @@ export interface CollabFriendRelation {
   user: CollabUserBrief;
   created_at: string;
 }
+
+export interface CollabBlockItem {
+  id: string;
+  user: CollabUserBrief;
+  created_at: string;
+}

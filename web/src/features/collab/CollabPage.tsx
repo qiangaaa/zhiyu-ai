@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/hooks/useAuth";
 import { collabApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief } from "@/types";
+import type { CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief } from "@/types";
 import {
   type CollabConversation,
   type CollabFriend,
@@ -90,6 +90,7 @@ export function CollabPage() {
   const [friends, setFriends] = useState<CollabFriend[]>([]);
   const [requests, setRequests] = useState<CollabFriendRequest[]>([]);
   const [outgoingRequests, setOutgoingRequests] = useState<CollabFriendRequestItem[]>([]);
+  const [blocks, setBlocks] = useState<CollabBlockItem[]>([]);
   const [conversations, setConversations] = useState<CollabConversation[]>([]);
   const [activeId, setActiveId] = useState(conversationId || "");
   const [chatQuery, setChatQuery] = useState("");
@@ -99,7 +100,7 @@ export function CollabPage() {
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [contactTab, setContactTab] = useState<"friends" | "requests" | "shared">("friends");
+  const [contactTab, setContactTab] = useState<"friends" | "requests" | "blocked" | "shared">("friends");
   const [showInfo, setShowInfo] = useState(true);
   const [draft, setDraft] = useState("");
   const [composing, setComposing] = useState(false);
@@ -111,14 +112,16 @@ export function CollabPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [friendRows, incoming, outgoing] = await Promise.all([
+      const [friendRows, incoming, outgoing, blockRows] = await Promise.all([
         collabApi.friends(),
         collabApi.listFriendRequests("incoming"),
         collabApi.listFriendRequests("outgoing"),
+        collabApi.blocks(),
       ]);
       setFriends(friendRows.map(toCollabFriend));
       setRequests(incoming.map(toCollabRequest));
       setOutgoingRequests(outgoing);
+      setBlocks(blockRows);
     } catch (error: unknown) {
       toast(error instanceof Error ? error.message : "加载好友信息失败");
     } finally {
@@ -158,6 +161,7 @@ export function CollabPage() {
     if (!q) return friends;
     return friends.filter((item) => `${item.name} ${item.dept} ${item.employeeNo}`.toLowerCase().includes(q));
   }, [contactQuery, friends]);
+  const blockedIds = useMemo(() => new Set(blocks.map((item) => item.user.id)), [blocks]);
 
   const openConversation = (id: string) => {
     setActiveId(id);
@@ -226,6 +230,38 @@ export function CollabPage() {
       await load();
     } catch (error) {
       toast(error instanceof Error ? error.message : "发送好友申请失败");
+    }
+  };
+
+  const blockFriend = async (friend: CollabFriend) => {
+    if (!window.confirm(`屏蔽 ${friend.name} 后，对方不能再向你发送好友申请或消息，确定屏蔽吗？`)) return;
+    try {
+      await collabApi.blockUser(friend.id);
+      toast(`已屏蔽 ${friend.name}`);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "屏蔽好友失败");
+    }
+  };
+
+  const unblockFriend = async (user: Pick<CollabUserBrief, "id" | "display_name">) => {
+    try {
+      await collabApi.unblockUser(user.id);
+      toast(`已解除对 ${user.display_name} 的屏蔽`);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "解除屏蔽失败");
+    }
+  };
+
+  const removeFriend = async (friend: CollabFriend) => {
+    if (!window.confirm(`确定删除好友 ${friend.name} 吗？`)) return;
+    try {
+      await collabApi.deleteFriend(friend.id);
+      toast(`已删除好友 ${friend.name}`);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "删除好友失败");
     }
   };
 
@@ -346,6 +382,9 @@ export function CollabPage() {
                 <button type="button" className={cn(contactTab === "requests" && "on")} onClick={() => setContactTab("requests")}>
                   好友请求{requests.length > 0 && <b>{requests.length}</b>}
                 </button>
+                <button type="button" className={cn(contactTab === "blocked" && "on")} onClick={() => setContactTab("blocked")}>
+                  已屏蔽{blocks.length > 0 && <b>{blocks.length}</b>}
+                </button>
                 <button type="button" className={cn(contactTab === "shared" && "on")} onClick={() => setContactTab("shared")}>
                   共享给我
                 </button>
@@ -353,21 +392,32 @@ export function CollabPage() {
             </div>
             <div className="collab-scroll">
               {loading && <div className="collab-empty">加载好友信息…</div>}
-              {contactTab === "friends" && visibleFriends.map((friend) => (
-                <button type="button" className="collab-list-item" key={friend.id} onClick={() => startChat(friend.id)}>
-                  <span className={cn("collab-avatar", toneClass(friend.tone))}>{friend.initials}</span>
-                  <span className="collab-li-main">
-                    <span className="collab-li-top">
-                      <strong>{friend.name}</strong>
-                      {friend.online ? <span className="collab-online-dot" /> : null}
-                      <time>{friend.online ? "在线" : friend.seen}</time>
-                    </span>
-                    <span className="collab-li-bottom">
-                      <span>{friend.dept} · {friend.employeeNo || "工号待同步"}</span>
-                    </span>
-                  </span>
-                </button>
-              ))}
+              {contactTab === "friends" && visibleFriends.map((friend) => {
+                const blocked = blockedIds.has(friend.id);
+                return (
+                  <div className="collab-friend-row" key={friend.id}>
+                    <button type="button" className="collab-list-item" onClick={() => startChat(friend.id)}>
+                      <span className={cn("collab-avatar", toneClass(friend.tone))}>{friend.initials}</span>
+                      <span className="collab-li-main">
+                        <span className="collab-li-top">
+                          <strong>{friend.name}</strong>
+                          {friend.online ? <span className="collab-online-dot" /> : null}
+                          <time>{blocked ? "已屏蔽" : friend.online ? "在线" : friend.seen}</time>
+                        </span>
+                        <span className="collab-li-bottom">
+                          <span>{friend.dept} · {friend.employeeNo || "工号待同步"}</span>
+                        </span>
+                      </span>
+                    </button>
+                    <div className="collab-list-actions">
+                      {blocked
+                        ? <button type="button" className="collab-mini-btn" onClick={() => void unblockFriend({ id: friend.id, display_name: friend.name })}>解除屏蔽</button>
+                        : <button type="button" className="collab-mini-btn" onClick={() => void blockFriend(friend)}>屏蔽</button>}
+                      <button type="button" className="collab-mini-btn danger" onClick={() => void removeFriend(friend)}>删除</button>
+                    </div>
+                  </div>
+                );
+              })}
               {contactTab === "friends" && visibleFriends.length === 0 && (
                 <div className="collab-empty">
                   {contactQuery.trim() ? "没有匹配的联系人" : "还没有好友，搜索同事开始添加"}
@@ -400,6 +450,19 @@ export function CollabPage() {
                 </div>
               ))}
               {contactTab === "requests" && requests.length === 0 && outgoingRequests.length === 0 && <div className="collab-empty">没有待处理的好友请求</div>}
+              {contactTab === "blocked" && blocks.map((item) => (
+                <div className="collab-request-row" key={item.id}>
+                  <span className={cn("collab-avatar", toneClass(toneFor(item.user.id)))}>{initialsOf(item.user.display_name)}</span>
+                  <div className="collab-req-main">
+                    <strong>{item.user.display_name}</strong>
+                    <span>{item.user.department || "未填写部门"} · 已屏蔽</span>
+                  </div>
+                  <div className="collab-req-actions">
+                    <Button size="sm" variant="ghost" onClick={() => void unblockFriend(item.user)}>解除屏蔽</Button>
+                  </div>
+                </div>
+              ))}
+              {contactTab === "blocked" && blocks.length === 0 && <div className="collab-empty">还没有屏蔽任何用户</div>}
               {contactTab === "shared" && <div className="collab-empty">共享知识库功能将在后续接入</div>}
             </div>
           </section>
