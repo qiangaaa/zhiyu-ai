@@ -225,3 +225,30 @@ export type SystemNoticeInput = Pick<
   SystemNotice,
   "title" | "category" | "summary" | "content" | "pinned" | "published"
 >;
+
+export interface CollabUserBrief {
+  id: string;
+  display_name: string;
+  department: string | null;
+  employee_no: string | null;
+}
+
+export type CollabFriendRequestStatus = "pending" | "accepted" | "rejected" | "cancelled";
+
+export interface CollabFriendRequestItem {
+  id: string;
+  from_user_id: string;
+  to_user_id: string;
+  message: string | null;
+  status: CollabFriendRequestStatus;
+  created_at: string;
+  handled_at: string | null;
+  from_user: CollabUserBrief;
+  to_user: CollabUserBrief;
+}
+
+export interface CollabFriendRelation {
+  friendship_id: string;
+  user: CollabUserBrief;
+  created_at: string;
+}

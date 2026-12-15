@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -227,6 +227,25 @@ export const systemNoticeApi = {
   update: (id: string, body: Partial<SystemNoticeInput>) =>
     request<SystemNotice>(`/admin/system-notices/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   remove: (id: string) => request<null>(`/admin/system-notices/${id}`, { method: "DELETE" }),
+};
+
+export const collabApi = {
+  searchUsers: (q: string) =>
+    request<CollabUserBrief[]>(`/collab/users/search?q=${encodeURIComponent(q)}`),
+  sendFriendRequest: (toUserId: string, message?: string) =>
+    request<CollabFriendRequestItem>("/collab/friend-requests", {
+      method: "POST",
+      body: JSON.stringify({ to_user_id: toUserId, ...(message ? { message } : {}) }),
+    }),
+  listFriendRequests: (direction: "incoming" | "outgoing", status = "pending") =>
+    request<CollabFriendRequestItem[]>(`/collab/friend-requests?direction=${direction}&status=${status}`),
+  acceptFriendRequest: (id: string) =>
+    request<CollabFriendRequestItem>(`/collab/friend-requests/${id}/accept`, { method: "POST" }),
+  rejectFriendRequest: (id: string) =>
+    request<CollabFriendRequestItem>(`/collab/friend-requests/${id}/reject`, { method: "POST" }),
+  cancelFriendRequest: (id: string) =>
+    request<CollabFriendRequestItem>(`/collab/friend-requests/${id}/cancel`, { method: "POST" }),
+  friends: () => request<CollabFriendRelation[]>("/collab/friends"),
 };
 
 export const generalApi = {

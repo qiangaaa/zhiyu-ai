@@ -21,7 +21,7 @@ export function TopNav() {
     { label: "首页", icon: "home", path: "/studio", match: (p) => p === "/studio" },
     { label: "工作室", icon: "bot", path: "/studio/workspace", match: (p) => p.startsWith("/studio/workspace") || p === "/studio/create" },
     { label: "知识库", icon: "book", path: "/studio/kb", match: (p) => p.startsWith("/studio/kb") },
-    ...(FEATURES.collab ? [{ label: "协作", icon: "users", path: "/collab", match: (p: string) => p.startsWith("/collab"), badge: 2 }] : []),
+    ...(FEATURES.collab ? [{ label: "协作", icon: "users", path: "/collab", match: (p: string) => p.startsWith("/collab") }] : []),
     ...(FEATURES.agent ? [{ label: "Agent 工作台", icon: "spark", path: "/agent", match: (p: string) => p.startsWith("/agent") }] : []),
   ];
   const items: NavItem[] = studio ? mainNav : path === "/chat" ? [

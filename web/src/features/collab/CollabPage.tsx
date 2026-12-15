@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -6,12 +6,10 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/hooks/useAuth";
+import { collabApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import type { CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief } from "@/types";
 import {
-  initialConversations,
-  initialFriends,
-  initialRequests,
-  initialSharedKbs,
   type CollabConversation,
   type CollabFriend,
   type CollabFriendRequest,
@@ -39,9 +37,46 @@ function nowTime() {
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 }
 
+const TONES: CollabTone[] = ["blue", "green", "amber", "purple", "rose"];
+
+function toneFor(seed: string): CollabTone {
+  let total = 0;
+  for (const char of seed) total += char.charCodeAt(0);
+  return TONES[total % TONES.length];
+}
+
+function initialsOf(name: string) {
+  return name.trim().slice(0, 1) || "?";
+}
+
+function toCollabFriend(relation: CollabFriendRelation): CollabFriend {
+  const name = relation.user.display_name;
+  return {
+    id: relation.user.id,
+    name,
+    dept: relation.user.department || "未填写部门",
+    employeeNo: relation.user.employee_no || "",
+    online: false,
+    seen: "好友",
+    initials: initialsOf(name),
+    tone: toneFor(relation.user.id),
+  };
+}
+
+function toCollabRequest(item: CollabFriendRequestItem): CollabFriendRequest {
+  const name = item.from_user.display_name;
+  return {
+    id: item.id,
+    name,
+    dept: item.from_user.department || "未填写部门",
+    note: item.message || "想添加你为好友",
+    initials: initialsOf(name),
+    tone: toneFor(item.from_user.id),
+  };
+}
+
 /**
  * 协作：好友、好友申请、1:1 好友对话。
- * 前端先行版本使用 mock 数据；后端 `/api/v1/collab` 就绪后替换数据层。
  * 好友对话和 AI 会话是两套数据，不共用 session/message。
  */
 export function CollabPage() {
@@ -52,13 +87,18 @@ export function CollabPage() {
   const { user } = useAuth();
   const contactsView = location.pathname.startsWith("/collab/contacts");
 
-  const [friends, setFriends] = useState<CollabFriend[]>(initialFriends);
-  const [requests, setRequests] = useState<CollabFriendRequest[]>(initialRequests);
-  const [conversations, setConversations] = useState<CollabConversation[]>(initialConversations);
-  const [activeId, setActiveId] = useState(conversationId || initialConversations[0]?.id || "");
+  const [friends, setFriends] = useState<CollabFriend[]>([]);
+  const [requests, setRequests] = useState<CollabFriendRequest[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<CollabFriendRequestItem[]>([]);
+  const [conversations, setConversations] = useState<CollabConversation[]>([]);
+  const [activeId, setActiveId] = useState(conversationId || "");
   const [chatQuery, setChatQuery] = useState("");
   const [contactQuery, setContactQuery] = useState("");
   const [addQuery, setAddQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<CollabUserBrief[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [contactTab, setContactTab] = useState<"friends" | "requests" | "shared">("friends");
   const [showInfo, setShowInfo] = useState(true);
   const [draft, setDraft] = useState("");
@@ -67,6 +107,26 @@ export function CollabPage() {
   const addInputRef = useRef<HTMLInputElement>(null);
 
   const me = user?.display_name?.slice(0, 1) || "我";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [friendRows, incoming, outgoing] = await Promise.all([
+        collabApi.friends(),
+        collabApi.listFriendRequests("incoming"),
+        collabApi.listFriendRequests("outgoing"),
+      ]);
+      setFriends(friendRows.map(toCollabFriend));
+      setRequests(incoming.map(toCollabRequest));
+      setOutgoingRequests(outgoing);
+    } catch (error: unknown) {
+      toast(error instanceof Error ? error.message : "加载好友信息失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -106,50 +166,67 @@ export function CollabPage() {
   };
 
   const startChat = (friendId: string) => {
-    let target = conversations.find((item) => item.friendId === friendId);
-    if (!target) {
-      target = { id: `c-${friendId}`, friendId, unread: 0, messages: [] };
-      setConversations((prev) => [target as CollabConversation, ...prev]);
+    void friendId;
+    toast("好友对话将在后续版本开放");
+  };
+
+  const acceptRequest = async (request: CollabFriendRequest) => {
+    try {
+      await collabApi.acceptFriendRequest(request.id);
+      toast(`已添加 ${request.name} 为好友`);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "接受好友申请失败");
     }
-    setActiveId(target.id);
-    navigate(`/collab/chats/${target.id}`);
   };
 
-  const acceptRequest = (request: CollabFriendRequest) => {
-    setRequests((prev) => prev.filter((item) => item.id !== request.id));
-    if (!friends.some((item) => item.name === request.name)) {
-      setFriends((prev) => [...prev, {
-        id: `friend-${request.id}`,
-        name: request.name,
-        dept: request.dept,
-        employeeNo: "",
-        online: false,
-        seen: "刚刚",
-        initials: request.initials,
-        tone: request.tone,
-      }]);
+  const ignoreRequest = async (request: CollabFriendRequest) => {
+    try {
+      await collabApi.rejectFriendRequest(request.id);
+      toast("已拒绝好友申请");
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "拒绝好友申请失败");
     }
-    toast(`已添加 ${request.name} 为好友（演示数据）`);
   };
 
-  const ignoreRequest = (request: CollabFriendRequest) => {
-    setRequests((prev) => prev.filter((item) => item.id !== request.id));
-    toast("已忽略好友申请（演示数据）");
+  const cancelRequest = async (request: CollabFriendRequestItem) => {
+    try {
+      await collabApi.cancelFriendRequest(request.id);
+      toast("已撤回好友申请");
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "撤回好友申请失败");
+    }
   };
 
-  const sendFriendRequest = () => {
+  const searchUsers = async () => {
     const q = addQuery.trim();
     if (!q) {
       addInputRef.current?.focus();
       return;
     }
-    const existing = friends.find((item) => item.name === q || item.employeeNo === q);
-    if (existing) {
-      toast(`你和 ${existing.name} 已经是好友`);
-      return;
+    setSearching(true);
+    setSearched(true);
+    try {
+      setSearchResults(await collabApi.searchUsers(q));
+    } catch (error) {
+      setSearchResults([]);
+      toast(error instanceof Error ? error.message : "搜索用户失败");
+    } finally {
+      setSearching(false);
     }
-    toast(`已向「${q}」发送好友申请（演示数据）`);
-    setAddQuery("");
+  };
+
+  const addFriend = async (target: CollabUserBrief) => {
+    try {
+      await collabApi.sendFriendRequest(target.id);
+      toast(`已向 ${target.display_name} 发送好友申请`);
+      setSearchResults((prev) => prev.filter((item) => item.id !== target.id));
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "发送好友申请失败");
+    }
   };
 
   const sendMessage = () => {
@@ -187,11 +264,11 @@ export function CollabPage() {
     <main className="collab-page">
       <PageHeader
         title="协作"
-        description={contactsView ? "好友请求、联系人资料和共享知识库入口。" : "和同事直接聊，也可以把知识库按权限共享给对方。"}
+        description={contactsView ? "搜索同事、发送好友申请，并处理收到或发出的好友请求。" : "好友对话将在后续版本开放；当前可以管理好友和好友申请。"}
       >
         <Button
           variant="ghost"
-          onClick={() => navigate(contactsView ? `/collab/chats/${activeConversation?.id || "c-chen"}` : "/collab/contacts")}
+          onClick={() => navigate(contactsView ? "/collab/chats" : "/collab/contacts")}
         >
           <Icon name={contactsView ? "message" : "users"} size="sm" />
           {contactsView ? "消息" : "联系人"}
@@ -217,7 +294,7 @@ export function CollabPage() {
             type="button"
             title="消息"
             className={cn("collab-rail-btn", !contactsView && "active")}
-            onClick={() => navigate(`/collab/chats/${activeConversation?.id || "c-chen"}`)}
+            onClick={() => navigate("/collab/chats")}
           >
             <Icon name="message" />
           </button>
@@ -275,6 +352,7 @@ export function CollabPage() {
               </div>
             </div>
             <div className="collab-scroll">
+              {loading && <div className="collab-empty">加载好友信息…</div>}
               {contactTab === "friends" && visibleFriends.map((friend) => (
                 <button type="button" className="collab-list-item" key={friend.id} onClick={() => startChat(friend.id)}>
                   <span className={cn("collab-avatar", toneClass(friend.tone))}>{friend.initials}</span>
@@ -290,7 +368,11 @@ export function CollabPage() {
                   </span>
                 </button>
               ))}
-              {contactTab === "friends" && visibleFriends.length === 0 && <div className="collab-empty">没有匹配的联系人</div>}
+              {contactTab === "friends" && visibleFriends.length === 0 && (
+                <div className="collab-empty">
+                  {contactQuery.trim() ? "没有匹配的联系人" : "还没有好友，搜索同事开始添加"}
+                </div>
+              )}
               {contactTab === "requests" && requests.map((request) => (
                 <div className="collab-request-row" key={request.id}>
                   <span className={cn("collab-avatar", toneClass(request.tone))}>{request.initials}</span>
@@ -304,19 +386,21 @@ export function CollabPage() {
                   </div>
                 </div>
               ))}
-              {contactTab === "requests" && requests.length === 0 && <div className="collab-empty">没有待处理的好友请求</div>}
-              {contactTab === "shared" && initialSharedKbs.map((kb) => (
-                <div className="collab-share-row" key={kb.id}>
-                  <span className="collab-kb-ico"><Icon name="book" size="sm" /></span>
-                  <div className="collab-li-main">
-                    <strong>{kb.name}</strong>
-                    <span>{kb.owner} · {kb.docs} 文档</span>
+              {contactTab === "requests" && outgoingRequests.length > 0 && <div className="collab-section-title">我发出的申请</div>}
+              {contactTab === "requests" && outgoingRequests.map((item) => (
+                <div className="collab-request-row" key={item.id}>
+                  <span className={cn("collab-avatar", toneClass(toneFor(item.to_user.id)))}>{initialsOf(item.to_user.display_name)}</span>
+                  <div className="collab-req-main">
+                    <strong>{item.to_user.display_name}</strong>
+                    <span>{item.to_user.department || "未填写部门"} · 已发送，等待对方处理</span>
                   </div>
-                  <span className={cn("collab-chip", kb.permissionTone === "blue" && "blue", kb.permissionTone === "green" && "green")}>
-                    {kb.permission}
-                  </span>
+                  <div className="collab-req-actions">
+                    <Button size="sm" variant="ghost" onClick={() => void cancelRequest(item)}>撤回</Button>
+                  </div>
                 </div>
               ))}
+              {contactTab === "requests" && requests.length === 0 && outgoingRequests.length === 0 && <div className="collab-empty">没有待处理的好友请求</div>}
+              {contactTab === "shared" && <div className="collab-empty">共享知识库功能将在后续接入</div>}
             </div>
           </section>
         ) : (
@@ -365,7 +449,7 @@ export function CollabPage() {
                   </button>
                 );
               })}
-              {visibleConversations.length === 0 && <div className="collab-empty">没有匹配的会话</div>}
+              {visibleConversations.length === 0 && <div className="collab-empty">好友对话将在后续版本开放</div>}
             </div>
           </section>
         )}
@@ -382,13 +466,31 @@ export function CollabPage() {
                   value={addQuery}
                   onChange={(event) => setAddQuery(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") sendFriendRequest();
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) void searchUsers();
                   }}
                   placeholder="姓名 / 工号 / 用户名…"
                 />
-                <Button size="sm" onClick={sendFriendRequest}>搜索</Button>
+                <Button size="sm" disabled={searching} onClick={() => void searchUsers()}>搜索</Button>
               </div>
-              <div className="collab-fineprint">仅精确工号或姓名前缀匹配，不会列出全部员工（演示数据不会真的发送请求）。</div>
+              {searching && <div className="collab-empty" style={{ padding: "12px 0" }}>搜索中…</div>}
+              {!searching && searched && searchResults.length === 0 && (
+                <div className="collab-empty" style={{ padding: "12px 0" }}>没有找到匹配的同事</div>
+              )}
+              {searchResults.length > 0 && (
+                <div className="collab-search-results">
+                  {searchResults.map((result) => (
+                    <div className="collab-search-row" key={result.id}>
+                      <span className={cn("collab-avatar", toneClass(toneFor(result.id)))}>{initialsOf(result.display_name)}</span>
+                      <div className="collab-req-main">
+                        <strong>{result.display_name}</strong>
+                        <span>{result.department || "未填写部门"}{result.employee_no ? ` · ${result.employee_no}` : ""}</span>
+                      </div>
+                      <Button size="sm" variant="soft" onClick={() => void addFriend(result)}>申请</Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="collab-fineprint">按工号精确、用户名精确或姓名前缀匹配，不会列出全部员工。</div>
             </div>
 
             <div className="collab-contact-card">
@@ -407,23 +509,25 @@ export function CollabPage() {
                   </div>
                 </div>
               ))}
+              {outgoingRequests.length > 0 && <div className="collab-section-title">我发出的申请</div>}
+              {outgoingRequests.map((item) => (
+                <div className="collab-request-row" key={item.id}>
+                  <span className={cn("collab-avatar", toneClass(toneFor(item.to_user.id)))}>{initialsOf(item.to_user.display_name)}</span>
+                  <div className="collab-req-main">
+                    <strong>{item.to_user.display_name}</strong>
+                    <span>{item.to_user.department || "未填写部门"} · 已发送，等待对方处理</span>
+                  </div>
+                  <div className="collab-req-actions">
+                    <Button size="sm" variant="ghost" onClick={() => void cancelRequest(item)}>撤回</Button>
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="collab-contact-card">
               <h3>共享知识库</h3>
               <p style={{ marginBottom: 4 }}>好友关系不等于知识库权限；共享需要单独授权，可随时收回。</p>
-              {initialSharedKbs.map((kb) => (
-                <div className="collab-share-row" key={kb.id}>
-                  <span className="collab-kb-ico"><Icon name="book" size="sm" /></span>
-                  <div className="collab-li-main">
-                    <strong>{kb.name}</strong>
-                    <span>{kb.owner} · {kb.docs} 文档</span>
-                  </div>
-                  <span className={cn("collab-chip", kb.permissionTone === "blue" && "blue", kb.permissionTone === "green" && "green")}>
-                    {kb.permission}
-                  </span>
-                </div>
-              ))}
+              <div className="collab-empty" style={{ padding: "12px 0" }}>共享知识库功能将在后续接入</div>
               <button type="button" className="collab-text-link" onClick={() => navigate("/studio/kb")}>进入知识库共享管理 →</button>
             </div>
 
@@ -526,18 +630,7 @@ export function CollabPage() {
                 </div>
                 <div className="collab-info-sec">
                   <h4>你与{activeFriend.name}共享的知识库</h4>
-                  {initialSharedKbs.map((kb) => (
-                    <div className="collab-mini-kb" key={kb.id}>
-                      <Icon name="book" size="sm" />
-                      <div>
-                        <strong>{kb.name}</strong>
-                        <span>{kb.owner}</span>
-                      </div>
-                      <span className={cn("collab-chip", kb.permissionTone === "blue" && "blue", kb.permissionTone === "green" && "green")}>
-                        {kb.permission}
-                      </span>
-                    </div>
-                  ))}
+                  <div className="collab-empty" style={{ padding: "10px 0" }}>共享知识库功能将在后续接入</div>
                   <button type="button" className="collab-text-link" onClick={() => navigate("/studio/kb")}>管理共享授权 →</button>
                 </div>
                 <div className="collab-info-sec">
@@ -552,15 +645,15 @@ export function CollabPage() {
                 <div className="collab-info-sec">
                   <h4>更多</h4>
                   <button type="button" className="collab-text-link">查看历史文件</button>
-                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后端接入后开放（演示）")}>屏蔽对方</button>
-                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后端接入后开放（演示）")}>删除好友</button>
+                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后续版本开放")}>屏蔽对方</button>
+                  <button type="button" className="collab-text-link collab-danger" onClick={() => toast("屏蔽/删除好友将在后续版本开放")}>删除好友</button>
                 </div>
               </aside>
             )}
           </>
         ) : (
           <section className="collab-chat">
-            <div className="collab-empty" style={{ paddingTop: 80 }}>选择一个好友开始对话</div>
+            <div className="collab-empty" style={{ paddingTop: 80 }}>好友对话将在后续版本开放</div>
           </section>
         )}
       </div>

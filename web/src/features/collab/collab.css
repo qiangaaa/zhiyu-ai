@@ -136,6 +136,13 @@ html.dark .collab-tone-rose{background:#3A1E28;color:#FF90B3}
 .collab-note{border:1px dashed var(--line);background:var(--surface);border-radius:11px;padding:11px 12px;color:var(--muted);font-size:10.5px;line-height:1.65}
 .collab-note b{color:var(--text)}
 .collab-contact-card .collab-share-row .collab-chip{margin-left:auto}
+.collab-search-results{margin-top:10px;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--card)}
+.collab-search-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-top:1px solid var(--line-soft)}
+.collab-search-row:first-child{border-top:0}
+.collab-search-row .collab-req-main{flex:1;min-width:0}
+.collab-search-row .collab-req-main span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.collab-section-title{padding:12px 0 4px;color:var(--faint);font-size:10.5px}
+.collab-section-title:first-child{padding-top:0}
 
 @media(max-width:1180px){
   .collab-im.chat{grid-template-columns:60px 270px minmax(0,1fr)}

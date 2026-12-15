@@ -68,7 +68,7 @@ export function AppRouter() {
       <Route path="/studio/create" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/edit" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/chat" element={<AppChatPage />} />
-      {FEATURES.collab && <Route path="/collab" element={<CollabPage />} />}
+      {FEATURES.collab && <Route path="/collab" element={<Navigate to="/collab/contacts" replace />} />}
       {FEATURES.collab && <Route path="/collab/chats" element={<CollabPage />} />}
       {FEATURES.collab && <Route path="/collab/chats/:conversationId" element={<CollabPage />} />}
       {FEATURES.collab && <Route path="/collab/contacts" element={<CollabPage />} />}
