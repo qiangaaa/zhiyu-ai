@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-NoticeCategory = Literal["update", "maintenance", "info"]
+NoticeCategory = Literal["update", "patch", "maintenance", "info"]
 
 
 class SystemNoticeCreate(BaseModel):

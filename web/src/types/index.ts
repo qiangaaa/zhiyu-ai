@@ -206,7 +206,7 @@ export interface RetrievalHit {
   score_kind?: "cosine" | "bm25" | "rrf" | "rerank";
 }
 
-export type SystemNoticeCategory = "update" | "maintenance" | "info";
+export type SystemNoticeCategory = "update" | "patch" | "maintenance" | "info";
 
 export interface SystemNotice {
   id: string;

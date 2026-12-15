@@ -42,9 +42,10 @@ def test_public_list_only_published_and_admin_crud(client, seeded_admin):
     headers = _admin_headers(client, seeded_admin)
     draft = _create_notice(client, headers, title="草稿公告", published=False)
     published = _create_notice(
-        client, headers, title="已发布公告", published=True, pinned=True, category="maintenance",
+        client, headers, title="已发布公告", published=True, pinned=True, category="patch",
     )
     assert published["published_at"] is not None
+    assert published["category"] == "patch"
 
     public = client.get(PUBLIC, headers=headers).json()["data"]
     assert [item["title"] for item in public] == ["已发布公告"]
