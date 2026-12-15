@@ -1,4 +1,4 @@
-"""协作好友：用户搜索、好友申请、接受/拒绝/撤回、好友列表。"""
+"""协作好友：用户搜索、好友申请、接受/拒绝/撤回、好友列表与屏蔽。"""
 import threading
 from datetime import UTC, datetime
 
@@ -16,98 +16,27 @@ from app.models import FriendRequest, Friendship, User, UserBlock
 from app.models.base import new_id
 from app.schemas.collab import (
     BlockCreate,
-    CollabFriendOut,
-    CollabBlockOut,
-    CollabUserBrief,
     FriendRequestCreate,
     FriendRequestDirection,
-    FriendRequestOut,
 )
-from app.services import audit_service, auth_service
+from app.services import audit_service, auth_service, collab_service
 
 router = APIRouter(prefix="/collab", tags=["collab"])
-STATUSES = {"pending", "accepted", "rejected", "cancelled"}
-# 单进程兜底（SQLite/未启用行锁的方言）；PG/达梦仍以 SELECT FOR UPDATE +
-# 唯一约束保证多进程安全。
+# 当前部署为单 API worker；该锁兜底 SQLite 等不支持 SELECT FOR UPDATE 的方言，
+# PG/达梦仍以行锁和唯一约束保证多进程安全。
 RELATION_LOCK = threading.Lock()
 
 
-def _user_brief(user: User) -> CollabUserBrief:
-    return CollabUserBrief(
-        id=user.id,
-        display_name=user.display_name,
-        department=user.department,
-        employee_no=user.employee_no,
-    )
-
-
-def _request_out(db: Session, request: FriendRequest) -> dict | None:
-    from_user = db.get(User, request.from_user_id)
-    to_user = db.get(User, request.to_user_id)
-    if from_user is None or to_user is None:
-        return None
-    return FriendRequestOut(
-        id=request.id,
-        from_user_id=request.from_user_id,
-        to_user_id=request.to_user_id,
-        message=request.message,
-        status=request.status,
-        created_at=request.created_at,
-        handled_at=request.handled_at,
-        from_user=_user_brief(from_user),
-        to_user=_user_brief(to_user),
-    ).model_dump(mode="json")
-
-
-def _friend_out(db: Session, friendship: Friendship, me_id: str) -> dict | None:
-    other_id = friendship.user_b_id if friendship.user_a_id == me_id else friendship.user_a_id
-    other = db.get(User, other_id)
-    if other is None:
-        return None
-    return CollabFriendOut(
-        friendship_id=friendship.id,
-        user=_user_brief(other),
-        created_at=friendship.created_at,
-    ).model_dump(mode="json")
-
-
-def _pair(a: str, b: str) -> tuple[str, str]:
-    return (a, b) if a < b else (b, a)
-
-
-def _friendship(db: Session, a: str, b: str) -> Friendship | None:
-    left, right = _pair(a, b)
-    return db.execute(
-        select(Friendship).where(Friendship.user_a_id == left, Friendship.user_b_id == right)
-    ).scalar_one_or_none()
-
-
-def _is_blocked(db: Session, blocker_id: str, blocked_id: str) -> bool:
-    return db.execute(
-        select(UserBlock.id).where(
-            UserBlock.blocker_id == blocker_id, UserBlock.blocked_id == blocked_id
-        )
-    ).first() is not None
-
-
-def _lock_users(db: Session, *user_ids: str) -> None:
-    """按 id 排序锁定双方用户行，避免并发申请/接受时出现双写。"""
-    ids = sorted(set(user_ids))
-    if ids:
-        db.execute(
-            select(User.id).where(User.id.in_(ids)).order_by(User.id).with_for_update()
-        ).scalars().all()
-
-
-def _block_out(db: Session, block: UserBlock) -> dict | None:
-    blocked = db.get(User, block.blocked_id)
-    if blocked is None:
-        return None
-    return CollabBlockOut(
-        id=block.id,
-        user=_user_brief(blocked),
-        created_at=block.created_at,
-    ).model_dump(mode="json")
+def _get_request(db: Session, request_id: str, *, for_update: bool = False) -> FriendRequest:
+    if for_update:
+        row = db.execute(
+            select(FriendRequest).where(FriendRequest.id == request_id).with_for_update()
+        ).scalar_one_or_none()
+    else:
+        row = db.get(FriendRequest, request_id)
+    if row is None:
+        raise BizError(404, "好友申请不存在")
+    return row
 
 
 @router.get("/users/search")
@@ -133,31 +62,34 @@ def search_users(
             ),
         )
         .order_by(User.display_name, User.id)
-        .limit(20)
+        .limit(collab_service.SEARCH_LIMIT)
     ).scalars().all()
-    return ok([_user_brief(row).model_dump(mode="json") for row in rows])
+    return ok([collab_service.user_brief(row).model_dump(mode="json") for row in rows])
 
 
 def _create_friend_request_locked(
     payload: FriendRequestCreate,
     request: Request,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-    redis=Depends(get_redis),
+    db: Session,
+    user: User,
+    redis,
 ):
-    if not auth_service.hit(redis, f"collab:friend_request:{user.id}", 20, 86400):
+    if not auth_service.hit(
+        redis, f"collab:friend_request:{user.id}",
+        collab_service.FRIEND_REQUEST_DAILY_LIMIT, 86400,
+    ):
         raise BizError(429, "今日好友申请次数已达上限")
     target = db.get(User, payload.to_user_id.strip())
     if target is None or target.status != "active" or target.role == "system":
         raise BizError(404, "用户不存在或不可添加")
     if target.id == user.id:
         raise BizError(400, "不能添加自己为好友")
-    _lock_users(db, user.id, target.id)
-    if _friendship(db, user.id, target.id) is not None:
+    collab_service.lock_users(db, user.id, target.id)
+    if collab_service.are_friends(db, user.id, target.id):
         raise BizError(409, "你们已经是好友")
-    if _is_blocked(db, user.id, target.id):
+    if collab_service.is_blocked(db, user.id, target.id):
         raise BizError(403, "你已屏蔽对方，请先解除屏蔽")
-    if _is_blocked(db, target.id, user.id):
+    if collab_service.is_blocked(db, target.id, user.id):
         raise BizError(403, "对方已将你屏蔽，无法发送好友申请")
     pending = db.execute(
         select(FriendRequest).where(
@@ -191,7 +123,7 @@ def _create_friend_request_locked(
         db.rollback()
         raise BizError(409, "已有待处理的好友申请") from exc
     db.refresh(row)
-    out = _request_out(db, row)
+    out = collab_service.serialize_friend_request(db, row)
     if out is None:
         raise BizError(404, "好友申请关联的用户不存在")
     return ok(out)
@@ -205,6 +137,7 @@ def create_friend_request(
     user: User = Depends(get_current_user),
     redis=Depends(get_redis),
 ):
+    """发送好友申请；当前进程内串行，多进程依赖行锁与约束。"""
     with RELATION_LOCK:
         return _create_friend_request_locked(payload, request, db, user, redis)
 
@@ -216,7 +149,7 @@ def list_friend_requests(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if status != "all" and status not in STATUSES:
+    if status != "all" and status not in collab_service.VALID_REQUEST_STATUSES:
         raise BizError(400, "无效的好友申请状态")
     filters = [
         FriendRequest.to_user_id == user.id if direction == "incoming"
@@ -227,41 +160,28 @@ def list_friend_requests(
     rows = db.execute(
         select(FriendRequest).where(*filters).order_by(
             FriendRequest.created_at.desc(), FriendRequest.id.desc()
-        ).limit(100)
+        ).limit(collab_service.FRIEND_REQUEST_LIST_LIMIT)
     ).scalars().all()
-    items = [_request_out(db, row) for row in rows]
-    return ok([item for item in items if item is not None])
-
-
-def _get_request(db: Session, request_id: str, *, for_update: bool = False) -> FriendRequest:
-    if for_update:
-        row = db.execute(
-            select(FriendRequest).where(FriendRequest.id == request_id).with_for_update()
-        ).scalar_one_or_none()
-    else:
-        row = db.get(FriendRequest, request_id)
-    if row is None:
-        raise BizError(404, "好友申请不存在")
-    return row
+    return ok(collab_service.serialize_friend_requests(db, list(rows)))
 
 
 def _accept_friend_request_locked(
     request_id: str,
     request: Request,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    db: Session,
+    user: User,
 ):
     row = _get_request(db, request_id)
     if row.to_user_id != user.id:
         raise BizError(403, "只能处理发给自己的好友申请")
-    _lock_users(db, row.from_user_id, row.to_user_id)
+    collab_service.lock_users(db, row.from_user_id, row.to_user_id)
     row = _get_request(db, request_id, for_update=True)
     if row.status != "pending":
         raise BizError(409, "好友申请已处理")
-    if _is_blocked(db, row.from_user_id, row.to_user_id) or _is_blocked(db, row.to_user_id, row.from_user_id):
+    if collab_service.blocked_between(db, row.from_user_id, row.to_user_id):
         raise BizError(403, "当前无法添加对方为好友")
-    if _friendship(db, row.from_user_id, row.to_user_id) is None:
-        left, right = _pair(row.from_user_id, row.to_user_id)
+    if not collab_service.are_friends(db, row.from_user_id, row.to_user_id):
+        left, right = collab_service.pair(row.from_user_id, row.to_user_id)
         db.add(Friendship(user_a_id=left, user_b_id=right))
     row.status = "accepted"
     row.handled_at = datetime.now(UTC).replace(tzinfo=None)
@@ -276,7 +196,7 @@ def _accept_friend_request_locked(
         db.rollback()
         raise BizError(409, "好友申请已处理") from exc
     db.refresh(row)
-    out = _request_out(db, row)
+    out = collab_service.serialize_friend_request(db, row)
     if out is None:
         raise BizError(404, "好友申请关联的用户不存在")
     return ok(out)
@@ -314,7 +234,7 @@ def reject_friend_request(
     )
     db.commit()
     db.refresh(row)
-    out = _request_out(db, row)
+    out = collab_service.serialize_friend_request(db, row)
     if out is None:
         raise BizError(404, "好友申请关联的用户不存在")
     return ok(out)
@@ -341,7 +261,7 @@ def cancel_friend_request(
     )
     db.commit()
     db.refresh(row)
-    out = _request_out(db, row)
+    out = collab_service.serialize_friend_request(db, row)
     if out is None:
         raise BizError(404, "好友申请关联的用户不存在")
     return ok(out)
@@ -357,8 +277,7 @@ def list_friends(
             or_(Friendship.user_a_id == user.id, Friendship.user_b_id == user.id)
         ).order_by(Friendship.created_at.desc())
     ).scalars().all()
-    items = [_friend_out(db, row, user.id) for row in rows]
-    return ok([item for item in items if item is not None])
+    return ok(collab_service.serialize_friends(db, list(rows), user.id))
 
 
 @router.delete("/friends/{user_id}")
@@ -368,7 +287,7 @@ def delete_friend(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    friendship = _friendship(db, user.id, user_id)
+    friendship = collab_service.get_friendship(db, user.id, user_id)
     if friendship is None:
         raise BizError(404, "对方不是你的好友")
     db.delete(friendship)
@@ -389,8 +308,7 @@ def list_blocks(
     rows = db.execute(
         select(UserBlock).where(UserBlock.blocker_id == user.id).order_by(UserBlock.created_at.desc())
     ).scalars().all()
-    items = [_block_out(db, row) for row in rows]
-    return ok([item for item in items if item is not None])
+    return ok(collab_service.serialize_blocks(db, list(rows)))
 
 
 @router.post("/blocks")
@@ -413,6 +331,7 @@ def block_user(
     if existing is None:
         block = UserBlock(blocker_id=user.id, blocked_id=target.id)
         db.add(block)
+        # 屏蔽时取消双方待处理的申请，避免屏蔽后仍可接受旧申请。
         now = datetime.now(UTC).replace(tzinfo=None)
         pending = db.execute(
             select(FriendRequest).where(
@@ -433,7 +352,7 @@ def block_user(
         db.commit()
         db.refresh(block)
         existing = block
-    return ok(_block_out(db, existing))
+    return ok(collab_service.serialize_block(db, existing))
 
 
 @router.delete("/blocks/{user_id}")

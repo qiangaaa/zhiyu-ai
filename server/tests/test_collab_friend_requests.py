@@ -237,3 +237,21 @@ def test_concurrent_accept_returns_conflict(client, seeded_admin):
     assert sorted(response.status_code for response in responses) == [200, 409], [
         response.text for response in responses
     ]
+
+
+def test_friend_request_daily_rate_limit(client, seeded_admin):
+    admin = _admin_headers(client, seeded_admin)
+    _create_user(client, admin, "limit_alice", "限流甲", "E2501")
+    bob = _create_user(client, admin, "limit_bob", "限流乙", "E2502")
+    alice_h = _login(client, "limit_alice", "Init@12345")
+
+    for _ in range(20):
+        response = client.post(
+            f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h,
+        )
+        assert response.status_code in {200, 409}
+        assert response.status_code != 429
+    limited = client.post(
+        f"{COLLAB}/friend-requests", json={"to_user_id": bob["id"]}, headers=alice_h,
+    )
+    assert limited.status_code == 429
