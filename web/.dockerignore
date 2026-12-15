@@ -1,0 +1,8 @@
+# 构建产物与依赖不进构建上下文：镜像内 npm ci && npm run build 自行生成。
+# 本机 node_modules 约 167MB，不排除会拖慢每次构建。
+node_modules
+dist
+.vite
+*.tsbuildinfo
+npm-debug.log*
+.DS_Store

@@ -1,0 +1,66 @@
+server {
+  listen 80;
+  server_name _;
+  root /usr/share/nginx/html;
+  index index.html;
+  # 单文件后端上限 20MB；这里按请求总量留 100MB（最多约 5 个文件/批）。
+  client_max_body_size 100m;
+
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "SAMEORIGIN" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+  # 413 统一 JSON，避免前端拿到 nginx HTML。
+  error_page 413 = @too_large;
+  location @too_large {
+    default_type application/json;
+    return 413 '{"code":413,"message":"请求体过大（单文件上限 20MB，请分批上传）"}';
+  }
+
+  # P1（复测 R2）：location 里一旦写 add_header，就不再继承 server 级安全头。
+  # 这两个带 Cache-Control 的 location 必须把三个安全头重复一遍。
+  location /assets/ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+    try_files $uri =404;
+  }
+
+  location = /index.html {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Cache-Control "no-cache";
+  }
+
+  location = /health {
+    set $api_upstream http://api:8000;
+    proxy_pass $api_upstream$request_uri;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+
+  location /api/ {
+    set $api_upstream http://api:8000;
+    proxy_pass $api_upstream$request_uri;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    # P1-2：后端只在这两个头来自可信代理网段时才采信（见 core/request_ip.py）。
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+    gzip off;
+  }
+
+  location / {
+    try_files $uri $uri/ /index.html;
+  }
+}

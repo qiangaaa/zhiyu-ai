@@ -1,0 +1,86 @@
+import type { PropsWithChildren } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { AppShell } from "@/components/layout/AppShell";
+import { LoginPage } from "@/features/auth/LoginPage";
+import { RegisterPage } from "@/features/auth/RegisterPage";
+import { UserAdminPage } from "@/features/admin/UserAdminPage";
+import { PortalPage } from "@/features/portal/PortalPage";
+import { StudioHomePage } from "@/features/studio/StudioHomePage";
+import { StudioWorkspacePage } from "@/features/studio/StudioWorkspacePage";
+import { SettingsPage } from "@/features/settings/SettingsPage";
+import { KnowledgeBasePage } from "@/features/placeholder/KnowledgeBasePage";
+import { StudioEditorPage } from "@/features/studio/StudioEditorPage";
+import { AppChatPage } from "@/features/studio/AppChatPage";
+import { ChatPage } from "@/features/chat/ChatPage";
+import { GeneralKbAdminPage } from "@/features/chat/GeneralKbAdminPage";
+import { AccountPage } from "@/features/account/AccountPage";
+import { CollabPage } from "@/features/collab/CollabPage";
+import { AgentWorkbenchPage } from "@/features/agent/AgentWorkbenchPage";
+import { useAuth } from "@/hooks/useAuth";
+import { landingPath } from "@/lib/landing";
+
+function RequireAuth({ children }: PropsWithChildren) {
+  const { user, initialized } = useAuth();
+  if (!initialized) return <div className="loading-screen">正在恢复本地登录状态…</div>;
+  return user ? children : <Navigate to="/login" replace />;
+}
+
+function LoginRoute() {
+  const { user, settings, initialized } = useAuth();
+  if (!initialized) return <div className="loading-screen">正在加载…</div>;
+  if (!user) return <LoginPage />;
+  return <Navigate to={landingPath(settings?.default_landing_page)} replace />;
+}
+
+function RequireAdmin({ children }: PropsWithChildren) {
+  const { user, initialized } = useAuth();
+  if (!initialized) return <div className="loading-screen">正在加载…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== "admin") return <Navigate to="/portal" replace />;
+  return <>{children}</>;
+}
+
+function RegisterRoute() {
+  const { user, initialized } = useAuth();
+  if (!initialized) return <div className="loading-screen">正在加载…</div>;
+  if (user) return <Navigate to="/portal" replace />;
+  return <RegisterPage />;
+}
+
+function LandingRedirect() {
+  const { user, settings, initialized } = useAuth();
+  if (!initialized) return <div className="loading-screen">正在加载…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={landingPath(settings?.default_landing_page)} replace />;
+}
+
+export function AppRouter() {
+  return <Routes>
+    <Route path="/login" element={<LoginRoute />} />
+    <Route path="/register" element={<RegisterRoute />} />
+    <Route path="/portal" element={<RequireAuth><PortalPage /></RequireAuth>} />
+    <Route element={<RequireAuth><AppShell /></RequireAuth>}>
+      <Route path="/studio" element={<StudioHomePage />} />
+      <Route path="/studio/workspace" element={<StudioWorkspacePage />} />
+      <Route path="/studio/kb" element={<KnowledgeBasePage />} />
+      <Route path="/studio/create" element={<StudioEditorPage />} />
+      <Route path="/studio/app/:id/edit" element={<StudioEditorPage />} />
+      <Route path="/studio/app/:id/chat" element={<AppChatPage />} />
+      <Route path="/collab" element={<CollabPage />} />
+      <Route path="/collab/chats" element={<CollabPage />} />
+      <Route path="/collab/chats/:conversationId" element={<CollabPage />} />
+      <Route path="/collab/contacts" element={<CollabPage />} />
+      <Route path="/agent" element={<AgentWorkbenchPage />} />
+      <Route path="/agent/tasks/:taskId" element={<AgentWorkbenchPage />} />
+      <Route path="/agent/builder" element={<Navigate to="/agent" replace />} />
+      <Route path="/agent/builder/:agentId" element={<Navigate to="/agent" replace />} />
+      <Route path="/chat" element={<ChatPage />} />
+      <Route path="/chat/knowledge" element={<RequireAdmin><GeneralKbAdminPage /></RequireAdmin>} />
+      <Route path="/account" element={<AccountPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+    <Route path="/admin/users" element={<RequireAdmin><UserAdminPage /></RequireAdmin>} />
+    </Route>
+    <Route path="/" element={<LandingRedirect />} />
+    <Route path="*" element={<LandingRedirect />} />
+  </Routes>;
+}

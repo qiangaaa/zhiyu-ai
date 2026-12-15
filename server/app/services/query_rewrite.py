@@ -1,0 +1,244 @@
+"""查询改写与元数据加权（D2 第二阶段）：规则化，不调 LLM。
+
+为什么不调模型：本产品要内网交付、数据不出内网，而且检索是对话首字延迟的
+前置环节，多一次模型往返等于首字延迟翻倍。这里只做确定性改写：
+
+1. **归一化**：NFKC（全角→半角）、空白折叠、英文小写，让 `Ｐ３` 与 `p3` 等价；
+2. **阶段/版本词抽取**：`P3`、`P3R1`、`V2.1`、`第三阶段`、`2024-12` 归一成
+   `StageTag(exact, family)`——D2 的根因就是「p3 测试能不能签收」被 P2 阶段
+   文档抢了 top1，光调 RRF 权重压不住（BM25 侧 P3 这类词还会被 df>50% 丢弃）；
+3. **指代补全**：短问句含「这个/该/它/上述」等指代词时，把上一轮用户问句拼到
+   前面，让 embedding 与 BM25 都能拿到实体（多轮对话的最小可用改写）。
+
+元数据加权在融合之后做（`apply_metadata_boost`）：
+- 查询带阶段词、文档名同阶段 → 加权；文档名是**另一阶段** → 降权；
+- 查询实词命中文件名 → 轻度加权（文件名是人工写的，信噪比比正文高）。
+
+刻意不做的：不硬编码任何测试题里的词（如「签收」「复测」），否则就是过拟合
+当前评测集；上面三条都是通用规则。
+"""
+import re
+import unicodedata
+from dataclasses import dataclass, replace
+
+from app.services.keyword_store import tokenize
+from app.services.vector_store import SearchHit
+
+# ---------------------------------------------------------------- 归一化
+
+_WS_RE = re.compile(r"\s+")
+# 全角标点 NFKC 后仍是中文标点，不影响切词；这里只额外处理全角空格。
+_IDEOGRAPHIC_SPACE = "\u3000"
+
+
+def normalize(text: str) -> str:
+    """全角转半角、空白折叠、英文小写——用于**匹配**，不用于向量化原文。"""
+    normalized = unicodedata.normalize("NFKC", text or "")
+    normalized = normalized.replace(_IDEOGRAPHIC_SPACE, " ")
+    normalized = _WS_RE.sub(" ", normalized).strip()
+    return normalized.lower()
+
+
+# ---------------------------------------------------------------- 阶段/版本词
+
+_CN_DIGITS = {
+    "零": 0, "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+
+# P3 / p3 / P3R1 / P-3（NFKC 后全角 Ｐ 已变 P）
+_STAGE_RE = re.compile(r"(?<![a-z0-9])p(\d{1,2})(?:[.\-_ ]?r(\d{1,2}))?(?![a-z0-9])")
+# V2 / V2.1 / v2.1.3
+_VERSION_RE = re.compile(r"(?<![a-z0-9])v(\d{1,2}(?:\.\d{1,2})*)(?![a-z0-9])")
+# 第三阶段 / 第2轮 / 第 3 版
+_CN_STAGE_RE = re.compile(r"第\s*([一二三四五六七八九十百零〇\d]{1,3})\s*(阶段|轮|期|版)")
+# 2024-12 / 2024年12月 / 2024/12（月份必须是 1~12 且后面不接数字，
+# 否则 SKU2024-017 这类编号会被误判成「2024 年 1 月」）
+_MONTH_RE = re.compile(r"(20\d{2})\s*[-年/.]\s*(\d{1,2})(?!\d)\s*月?")
+# 2024年
+_YEAR_RE = re.compile(r"(20\d{2})\s*年")
+
+
+def _cn_number(text: str) -> str:
+    """中文数字转阿拉伯数字串：十二→12、二十三→23、三→3、3→3。"""
+    if text.isdigit():
+        return str(int(text))
+    total = 0
+    current = 0
+    for char in text:
+        if char in _CN_DIGITS:
+            current = _CN_DIGITS[char]
+        elif char == "十":
+            total += (current or 1) * 10
+            current = 0
+        elif char == "百":
+            total += (current or 1) * 100
+            current = 0
+    return str(total + current)
+
+
+@dataclass(frozen=True)
+class StageTag:
+    """阶段/版本/日期标识。
+
+    exact 是精确标识（p3r1、2024-12），family 是同族标识（p3、2024）。
+    两级是为了避免「P3R1 与 P3 被判成冲突」——它们是同族，只算弱命中。
+    kind 区分「文档阶段」与「日期」：只有阶段类才做冲突降权，
+    日期只做正向匹配（问 2024 年的问题时不该把 2026 年的文档打死）。
+    """
+    exact: str
+    family: str
+    kind: str = "stage"
+
+
+def stage_tags(text: str) -> list[StageTag]:
+    """抽取文本里的阶段/版本/年月标识，按出现顺序去重。"""
+    source = normalize(text)
+    tags: list[StageTag] = []
+    for match in _STAGE_RE.finditer(source):
+        family = f"p{int(match.group(1))}"
+        exact = family + (f"r{int(match.group(2))}" if match.group(2) else "")
+        tags.append(StageTag(exact=exact, family=family))
+    for match in _VERSION_RE.finditer(source):
+        parts = [str(int(p)) for p in match.group(1).split(".")]
+        tags.append(StageTag(exact="v" + ".".join(parts), family="v" + parts[0]))
+    for match in _CN_STAGE_RE.finditer(source):
+        label = f"第{_cn_number(match.group(1))}{match.group(2)}"
+        tags.append(StageTag(exact=label, family=label))
+    for match in _MONTH_RE.finditer(source):
+        month = int(match.group(2))
+        if 1 <= month <= 12:
+            tags.append(StageTag(exact=f"{match.group(1)}-{month:02d}",
+                                 family=match.group(1), kind="date"))
+    for match in _YEAR_RE.finditer(source):
+        tags.append(StageTag(exact=match.group(1), family=match.group(1), kind="date"))
+    return list(dict.fromkeys(tags))
+
+
+# ---------------------------------------------------------------- 改写
+
+# 指代词：只收「一定是回指」的词。「该」「其」不收——「应该」「其他」会误触发。
+_ANAPHORA = ("这个", "那个", "这份", "那份", "这款", "上述", "上面", "刚才", "前面",
+             "它", "这些", "那些", "此文档", "此条")
+_MAX_ANAPHORA_LEN = 24   # 只对短问句补全，长问句本身已带够实体
+_MAX_PREV_LEN = 200      # 上一轮太长就不拼，避免污染向量
+
+
+@dataclass(frozen=True)
+class RewrittenQuery:
+    """改写结果：text 用于 embedding/BM25/rerank，tags/terms 用于元数据加权。"""
+    text: str
+    original: str
+    tags: tuple[StageTag, ...] = ()
+    terms: tuple[str, ...] = ()
+    used_history: bool = False
+
+    @property
+    def families(self) -> set[str]:
+        return {tag.family for tag in self.tags}
+
+    @property
+    def exacts(self) -> set[str]:
+        return {tag.exact for tag in self.tags}
+
+
+def _needs_context(query: str) -> bool:
+    return len(query) <= _MAX_ANAPHORA_LEN and any(word in query for word in _ANAPHORA)
+
+
+def rewrite(query: str, history_queries: list[str] | None = None) -> RewrittenQuery:
+    """规则化改写：指代补全 + 阶段词继承。
+
+    history_queries 按**由近到远**传（[上一轮, 上上轮]），只用最近一条。
+    """
+    original = normalize(query)
+    previous = normalize(history_queries[0]) if history_queries else ""
+    text = original
+    used_history = False
+
+    if previous and _needs_context(original) and len(previous) <= _MAX_PREV_LEN:
+        text = f"{previous} {original}"
+        used_history = True
+
+    tags = stage_tags(text)
+    # 阶段词继承：本轮没写阶段词、上一轮写了、且本轮是短追问（「那结论呢」），
+    # 说明用户在同一个话题里追问，继承上一轮的阶段词做元数据加权。
+    if previous and not stage_tags(original) and len(original) <= 20:
+        inherited = stage_tags(previous)
+        if inherited:
+            tags = list(dict.fromkeys([*tags, *inherited]))
+            used_history = True
+
+    terms = tuple(dict.fromkeys(tokenize(text)))
+    return RewrittenQuery(
+        text=text, original=original, tags=tuple(tags), terms=terms,
+        used_history=used_history,
+    )
+
+
+# ---------------------------------------------------------------- 元数据加权
+
+def _name_coverage(terms: tuple[str, ...], name: str) -> float:
+    """查询实词命中文件名的比例。
+
+    只看长度 ≥2 的实词：`tokenize` 的编号规范化会把 `p3` 切成 `p`+`3`，
+    单字既没有区分度也不该占分母。分母封顶 6，避免长问句把比例稀释到 0。
+    阶段词本身不参与覆盖率——它走冲突/加权分支，否则等于变相加分。
+    """
+    usable = [term for term in terms if len(term) >= 2]
+    if not usable or not name:
+        return 0.0
+    matched = sum(1 for term in usable if term in name)
+    return min(1.0, matched / min(len(usable), 6))
+
+
+def apply_metadata_boost(
+    hits: list[SearchHit],
+    doc_names: dict[str, str],
+    rewritten: RewrittenQuery,
+    *,
+    stage_boost: float = 0.0,
+    stage_family_boost: float = 0.0,
+    stage_conflict: float = 0.4,
+    name_boost: float = 0.3,
+) -> list[SearchHit]:
+    """按文档元数据（文件名）对融合结果加权，返回重排后的新列表。
+
+    只调排序不改召回：被降权的切片仍在候选池里，只是往后排——避免因为
+    文件名不含阶段词就把真正相关的正文彻底踢掉（元数据是弱信号，不是过滤器）。
+    """
+    if not hits:
+        return hits
+    query_exacts = rewritten.exacts
+    query_families = rewritten.families
+    # 冲突降权只看阶段类（p3/v2/第3阶段），日期类不参与——问 2024 年的问题时
+    # 把 2026 年的文档直接乘 0.6，会误伤真正相关的内容。
+    query_stage_families = {t.family for t in rewritten.tags if t.kind == "stage"}
+    boosted: list[SearchHit] = []
+    for hit in hits:
+        name = normalize(doc_names.get(hit.document_id, ""))
+        multiplier = 1.0
+        if name:
+            doc_tags = stage_tags(name)
+            doc_exacts = {tag.exact for tag in doc_tags}
+            doc_families = {tag.family for tag in doc_tags}
+            doc_stage_families = {tag.family for tag in doc_tags if tag.kind == "stage"}
+            if query_exacts & doc_exacts:
+                multiplier *= 1 + stage_boost
+            elif query_families & doc_families:
+                multiplier *= 1 + stage_family_boost
+            elif query_stage_families and doc_stage_families:
+                # 两边都写了阶段词但完全不同族：P3 的问题去命中 P2 的文档。
+                multiplier *= 1 - stage_conflict
+            coverage = _name_coverage(rewritten.terms, name)
+            if coverage:
+                multiplier *= 1 + name_boost * coverage
+        if abs(multiplier - 1.0) < 1e-9:
+            boosted.append(hit)
+            continue
+        boosted.append(replace(
+            hit, score=hit.score * multiplier, meta_boost=multiplier,
+        ))
+    # 确定性 tie-break：同分按 chunk_id，避免多次调用顺序漂移（同 vector_store）。
+    boosted.sort(key=lambda h: (-h.score, h.chunk_id))
+    return boosted

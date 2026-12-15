@@ -1,0 +1,54 @@
+# 可选：把 PostgreSQL 也放进 Docker（离线镜像需包含 postgres:16-alpine）
+# 用法：
+#   .env 里设置：
+#     DATABASE_URL=postgresql+psycopg://zhiyu:<密码>@postgres:5432/zhiyu
+#     PG_TIMEZONE=UTC
+#     PG_DB=zhiyu
+#     PG_USER=zhiyu
+#     PG_PASSWORD=<与 DATABASE_URL 一致>
+#   启动：
+#     docker compose -f docker-compose.yml -f docker-compose.deploy.yml \
+#       -f docker-compose.pg.yml up -d --no-build
+services:
+  postgres:
+    pull_policy: never
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PG_DB:-zhiyu}
+      POSTGRES_USER: ${PG_USER:-zhiyu}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?请在 .env 设置 PG_PASSWORD}
+      TZ: Asia/Shanghai
+      PGTZ: UTC
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  api:
+    pull_policy: never
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    pull_policy: never
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  beat:
+    pull_policy: never
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:

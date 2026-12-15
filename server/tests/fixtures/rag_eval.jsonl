@@ -1,0 +1,10 @@
+{"id":"F01","type":"fact","q":"七天无理由退货需要满足什么条件","kb":"样例售后库","doc":"售后服务规范样例.md","page":null,"must_contain":["商品完好","配件齐全"],"answerable":true}
+{"id":"F02","type":"fact","q":"员工出差住宿费标准是多少","kb":"样例制度库","doc":"差旅与报销制度样例.md","page":null,"must_contain":["住宿费","限额"],"answerable":true}
+{"id":"F03","type":"fact","q":"试用期内辞职要提前几天通知","kb":"样例制度库","doc":"员工手册样例.md","page":null,"must_contain":["三日","试用期"],"answerable":true}
+{"id":"N01","type":"number","q":"保修政策里整机保修多久","kb":"样例售后库","doc":"保修政策样例.md","page":null,"must_contain":["整机","一年"],"answerable":true}
+{"id":"N02","type":"number","q":"差旅制度里一类城市的住宿上限是多少元","kb":"样例制度库","doc":"差旅与报销制度样例.md","page":null,"must_contain":["一类城市","500"],"answerable":true}
+{"id":"N03","type":"number","q":"员工手册第几条讲考勤","kb":"样例制度库","doc":"员工手册样例.md","page":null,"must_contain":["第十七条","考勤"],"answerable":true}
+{"id":"M01","type":"multi","q":"整机保修一年，那主板呢","history":["整机保修多久","整机保修一年"],"kb":"样例售后库","doc":"保修政策样例.md","page":null,"must_contain":["主板","三年"],"answerable":true}
+{"id":"M02","type":"multi","q":"那第二条呢","history":["员工手册有哪些主要条款","第一章是入职指引，第二章是考勤管理"],"kb":"样例制度库","doc":"员工手册样例.md","page":null,"must_contain":["考勤"],"answerable":true}
+{"id":"A01","type":"unanswerable","q":"你们支持跨境退货吗","kb":"样例售后库","answerable":false}
+{"id":"A02","type":"unanswerable","q":"公司提供海外分部驻场补贴吗","kb":"样例制度库","answerable":false}

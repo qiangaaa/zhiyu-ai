@@ -1,0 +1,111 @@
+"""P2 ORM：应用、会话、消息、摘要与引用六张表。"""
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.database import Base
+from app.models.base import IdMixin, JSONText, TimestampMixin
+
+
+class Assistant(IdMixin, TimestampMixin, Base):
+    """工作室应用：owner 私有，发布后才能开正式会话。"""
+
+    __tablename__ = "assistants"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(500))
+    system_prompt: Mapped[str] = mapped_column(Text, default="")
+    variables: Mapped[list] = mapped_column(JSONText, default=list)
+    model_id: Mapped[str | None] = mapped_column(ForeignKey("models.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    config: Mapped[dict] = mapped_column(JSONText, default=dict)
+
+
+class AssistantKbBinding(Base):
+    """应用与知识库的绑定关系，复合主键天然去重。"""
+
+    __tablename__ = "assistant_kb_bindings"
+
+    assistant_id: Mapped[str] = mapped_column(
+        ForeignKey("assistants.id", ondelete="CASCADE"), primary_key=True
+    )
+    kb_id: Mapped[str] = mapped_column(
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class Conversation(IdMixin, TimestampMixin, Base):
+    """会话容器；session_id 就是本表 id，summary 为当前生效摘要。"""
+
+    __tablename__ = "conversations"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    assistant_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assistants.id", ondelete="SET NULL"), index=True
+    )
+    # S2：会话类型 studio/general。不能只看 assistant_id——应用删除后
+    # 工作室会话的 assistant_id 也会被置空，单靠 NULL 会误伤历史。
+    kind: Mapped[str] = mapped_column(
+        String(16), default="studio", server_default="studio", index=True
+    )
+    title: Mapped[str] = mapped_column(String(100), default="新会话")
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_up_to: Mapped[str | None] = mapped_column(String(36))
+    summary_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_active_at: Mapped[datetime] = mapped_column(
+        DateTime(), server_default=func.now(), index=True
+    )
+
+
+class Message(IdMixin, Base):
+    """消息；role 预留 tool、tool_calls 预留 Agent，本期不写不读。"""
+
+    __tablename__ = "messages"
+
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    reasoning_content: Mapped[str | None] = mapped_column(Text)
+    token_usage: Mapped[dict | None] = mapped_column(JSONText)
+    is_debug: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    is_compacted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    params_snapshot: Mapped[dict | None] = mapped_column(JSONText)
+    tool_calls: Mapped[list | None] = mapped_column(JSONText)
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+
+
+class ConversationSummary(IdMixin, Base):
+    """摘要版本；保留历史版本供回溯与调试。"""
+
+    __tablename__ = "conversation_summaries"
+
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    summary: Mapped[str] = mapped_column(Text)
+    covered_up_to: Mapped[str] = mapped_column(String(36))
+    token_usage: Mapped[dict | None] = mapped_column(JSONText)
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+
+
+class MessageReference(IdMixin, Base):
+    """引用溯源；filename 与 snippet 是快照，文档删除后仍可读。"""
+
+    __tablename__ = "message_references"
+
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    document_id: Mapped[str | None] = mapped_column(String(36))
+    chunk_id: Mapped[str | None] = mapped_column(String(36))
+    page_no: Mapped[int | None] = mapped_column(Integer)
+    snippet: Mapped[str] = mapped_column(Text)
+    filename: Mapped[str] = mapped_column(String(255))
+    # S2：命中得分快照，便于回溯「当时为什么选了这条」。
+    score: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())

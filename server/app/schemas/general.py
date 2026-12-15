@@ -1,0 +1,34 @@
+"""通用对话请求契约（P3 W3）。"""
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.core.model_params import PARAM_FIELDS
+
+
+class GeneralChatRequest(BaseModel):
+    """通用对话：内容 + 所选模型 + 深度思考开关。
+
+    参数固定为 GENERAL_CHAT_PARAMS，因此显式拒绝任何模型参数，
+    避免"传了没生效"误导用户（与 reject_general_chat_params 同口径）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=8000)
+    model_id: str = Field(min_length=1, max_length=64)
+    enable_thinking: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_model_params(cls, data):
+        """通用对话不接受模型参数，直接 422 而不是静默忽略。
+
+        enable_thinking 是本请求的正式字段，不算"自定义参数"。
+        """
+        if isinstance(data, dict):
+            offending = [
+                field for field in PARAM_FIELDS
+                if field in data and field not in cls.model_fields
+            ]
+            if offending:
+                raise ValueError("通用对话不支持自定义模型参数，请创建工作室应用后调整")
+        return data

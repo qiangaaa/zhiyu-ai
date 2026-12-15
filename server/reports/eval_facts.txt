@@ -1,0 +1,511 @@
+### 00-测试环境约定.md
+  - cd D:\workbuddy_workspace\spaces\2026_11_20_16-37-16\zhiyu-ai
+  - powershell -ExecutionPolicy Bypass -File scripts/start-local.ps1
+  - 脚本行为（`scripts/start-local.ps1`）：
+  - foreach ($p in 8080,5173,6379) {
+  - `scripts/start-local.ps1` 使用项目根的 `.env`，所以：
+  - 跑 E2E 时脚本必须指向同一份库，否则造的测试账号后端看不见：
+  - $env:ZY_BASE='http://127.0.0.1:8080'
+  - $env:ZY_E2E_DB='D:\workbuddy_workspace\spaces\2026_11_20_16-37-16\zhiyu-ai\app-data\zhiyu.db'
+
+### 00-规格基线与偏差登记.md
+  - 本文件承接 `../../output/知语AI-P0第一阶段开发方案.md` 与 `../../output/知语AI-离线平台技术方案.md` 两份规格资产。**规格资产保持原样，不做修改**；实现与规格的差异在此登记，供评审与 P4 交付对账。
+  - 1. **达梦实机连通与迁移**：`dmPython` 驱动已装（2026-12-03），但数据库服务未启动、地址仍不可达，D1/D2 未执行。验证脚本已备好（`server/scripts/verify_dm_dialect.py`），接好库即可一键跑。
+  - 2. **镜像 digest 固定**：Docker CLI 不可用，无法拉取镜像获取真实 digest；禁止编造。
+  - 3. **离线制品闭包**：`pip download` wheel 可做，但断网构建无法本机验证。
+  - 4. **Python 3.11 验收**：本机仅 3.13.14。
+
+### 01-架构与目录.md
+  - ├── web/                 React 18 + TS + Vite 前端
+  - ├── server/              FastAPI + 同步 SQLAlchemy 2 + Alembic
+  - │       ├── models/      7 张表（6 业务 + audit_logs）
+  - │       ├── schemas/     Pydantic v2
+  - │       ├── adapters/    Provider 抽象（P1 接模型）
+  - │       └── api/v1/      auth / user / admin / stats / placeholders
+  - ├── alembic/versions/    0001_init / 0002_guardrails
+  - 浏览器 → Nginx（:80/:443，唯一暴露端口）
+
+### 01-测试规范-六维质量.md
+  - 1. **版本间对比**：同一脚本在上一版与当前版各跑一次，逐行比分数与原始指标；
+  - 2. **前后端对比**：同一维度分别给后端与前端打分，暴露结构性差异；
+  - 3. **同类模块对比**：如 `api/` 与 `services/` 的平均函数长度、重复率。
+  - 1. 功能验收报告（原有格式：结果表 + 缺陷 + 证据）；
+  - 2. **六维质量报告**（`quality_audit.py` 产出，含得分表、原始指标、注释合规检查）；
+  - 3. **与上次基线的对比说明**：哪些维度升/降、由哪条指标导致；
+  - 4. 缺陷清单中每个问题都要标注影响哪个质量维度（例：F-01 同时损伤"可靠性"与"可读性"）。
+  - 5. **关键界面截图**（2026-12-09 起强制）：每个被测页面/交互至少一张，落盘到 `review/pN/shots/`，命名 `序号-用途.png`，并在报告对应结论处引用。涉及状态变化的（如错误提示、流式回答、弹窗）要截"结果态"而不是"初始态"。
+
+### 02-设计规范-token.md
+  - 本项目**正式放弃 Tailwind/shadcn 全量改造**（见 `00-规格基线与偏差登记.md` D-07），以 `web/src/styles/globals.css` 中的自定义 CSS 变量为权威。视觉基准是 `output/ai-ui-prototype.html` 与 11 张截图。
+  - --brand: #3B6EF5;        /* 主色，实测原型值，非背景描述中的 #4E6BFF */
+  - --brand-dark: #2D59D0;
+  - --brand-light: #EAF0FF;
+  - --brand-soft: #F5F8FF;
+  - --teal: #12A981;
+  - --ink: #1F2430;
+  - --muted: #667085;
+
+### 03-数据库字典.md
+  - 迁移：`server/alembic/versions/0001_init.py`（基础表）+ `0002_guardrails.py`（会话版本、审计、内网身份字段）+ `0003_p1_kb.py`（P1 知识库/文档/任务）。ID 使用 UUID 字符串，时间使用 `DateTime`（naive，秒级）。
+
+### 04-API接口.md
+  - 统一前缀 `/api/v1`，成功响应 `{ "code": 0, "message": "ok", "data": ... }`。
+  - 认证：access token 15 分钟，仅前端内存保存；refresh token 在 Redis 白名单，记住我 1 天/30 天。登录失败按 IP+用户名计数，达到 5 次锁 15 分钟。
+  - Cookie：HttpOnly、SameSite=Lax、path=/api/v1/auth；开发 HTTP 可 `COOKIE_SECURE=false`，生产 HTTPS 必须 true。注册、登录、刷新和登出校验 Origin：开发环境放行 localhost/127.0.0.1/::1 的任意端口（便于 VS Code 预览），生产环境严格按 `CORS_ORIGINS` 白名单。
+  - 管理接口全部经 `get_current_admin` 校验，非管理员返回 403。`default_landing_page=admin` 表示登录后进入用户管理页（仅管理员可选）。
+  - **已知权衡（G7）**：`rotate_refresh_token` 当前用 `GETDEL` 先原子消费旧 token，再查用户状态；若账号在消费后被停用，会留下一个孤儿新 token。P0 单机场景可接受（token 仍受 TTL 限制，且下次请求会校验用户状态并撤销）。P1 若需严格原子，改为 Lua 脚本或"先读→校验→再删"。此权衡在此登记，避免后来人误判为已原子。
+  - **权限**：`/model-providers`、`/models` 的**写操作（POST/PATCH/DELETE、health、discover）仅管理员**，普通成员 403；读操作全员可用（P2 编辑器要选模型）。`/model-providers/{id}/health` 30 秒内同供应商去重（429）。
+  - SSE 事件见 `docs/11-P2方案.md` §4.2。模型不可用前置校验返回 400 中文提示，不再断流；access token 过期时前端 SSE 自动续期。
+  - **已移除**：会话分享 `/charts`（用户决策彻底不做，`placeholders.py` 不再保留 501 兜底，访问返回 404）；通用对话页已由占位改为真实功能，见下。
+
+### 05-部署与运维.md
+  - 用户身份字段为部门/工号/内线分机，**不含 email**（内网无投递通道，见 `00` D-10）。
+  - MODEL_HOST_ALLOWLIST=localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,api.moonshot.cn,api.deepseek.com
+  - 加完重启后端。然后在「模型管理 → 添加供应商」填 `https://api.moonshot.cn/v1` 即可正常 discover 与对话；第三方 Key 同样经 `PROVIDER_API_KEY_SECRET` 加密存储，不明文落库。
+  - python -m alembic downgrade -1      # 回滚一步
+  - 迁移 0002/0003/0004 在 SQLite 下用 `batch_alter_table`，`env.py` 已开 `render_as_batch=True`，可重入。
+  - SQLite 删除行后**不会自动缩小文件**，页进入 freelist 复用；大量删除文档后文件可能远大于实际数据（实测 43MB → 0.2MB）。交付或备份前执行：
+  - python -c "import sqlite3; sqlite3.connect('app-data/zhiyu.db').execute('VACUUM')"
+
+### 06-离线制品清单与校验.md
+  - 规格 §6/§7.2.6 要求镜像按 digest 固定，当前全部浮动 tag。需要在联网机上执行：
+  - docker pull redis:7-alpine && docker inspect --format='{{index .RepoDigests 0}}' redis:7-alpine
+  - docker pull nginx:1.27-alpine && docker inspect --format='{{index .RepoDigests 0}}' nginx:1.27-alpine
+  - 把得到的 `@sha256:...` 写回 compose 与 Dockerfile，并记录来源与校验时间。**本机 Docker CLI 不可用，此项标为环境阻塞，不能假填。**
+  - 脚本会：下载 wheel → 缓存 npm → 拉取并导出镜像 tar → 生成 `SHA256SUMS`。
+  - 校验三步：SHA256 一致性 → DB/Redis 可达 → `/health` 200。
+  - 1. Docker CLI 不可用 → 镜像 digest 未固定、离线构建未验证。
+  - 2. 达梦实例不可达 → DM 实机迁移与方言验证未做，见 `09`。
+
+### 07-P0验收清单.md
+  - 测试方确认 **P2 完全可以签收**。最终基线：
+  - **签收前四轮整改闭环**：审查意见 13 项 + 3 个小问题 + 3 条反馈；测试报告 F2-07/08/09 → F2-10（流式 regression）→ F2-11（流式错误可见性）。关键教训：stub 掉真实 I/O 的测试挡不住适配器协议误用，已补 `test_adapter_stream_real.py` 真实 httpx 传输层覆盖。
+  - **遗留（不影响 P2 签收）**：并发压测（100 用户）、达梦实机 D1/D2（按决策挂起）、DM 时间精度排序待验（见 docs/09）、探针 2 项规格冲突（HTTP 400 vs SSE error 帧，以审查清单为准）、通用对话页仍是占位（用户决策放工作室后）、P3 UX 重试按钮（docs/11 §13）。
+  - **新增测试**：`tests/test_p3_stats_settings.py`（21 项）、`tests/test_p3_general_chat.py`（15 项）。
+  - **第二轮审查整改（2026-12-08）**：审查给出 2 必修 + 2 拍板 + 3 收尾。已整改：
+  - **整改复核收尾（2026-12-09，第二轮审查报告）**：审查结论「除通用对话外可以签收」，仅剩 3 个一行级项，已全部补完：
+  - **收尾复核（2026-12-09，第三轮审查报告）**：N1/N2 复验通过；**达梦验证脚本本身不可信**（V1–V5），已返工：
+  - **按用户决策暂缓（通用会话范畴，通用对话将另行改造）**：S2 通用会话可被 `/sessions/*` 读到（与 §4.4「反之亦然 404」不符，同用户不构成越权）、R1 通用对话对参数敏感模型必然 400、收尾 2 `general.list_messages` 无 `before` 游标。均已登记在 `docs/12` §12「本轮审查暂缓项」。
+
+### 08-达梦数据库接入.md
+  - 本项目 P0 已改为达梦数据库（DM），不再以 PostgreSQL 作为当前运行依赖。ORM 使用同步 SQLAlchemy 2，FastAPI 在线程池中执行数据库接口；没有使用不受支持的异步 DM 驱动。
+  - dm+dmPython://AIASSISTANT:<数据库密码>@192.168.1.111:5236
+  - 达梦官方文档要求 SQLAlchemy 与方言版本匹配；本项目使用 SQLAlchemy 2.0.x，应对应 dmSQLAlchemy 2.0.x。驱动源码位于达梦安装目录，**不从公网 PyPI 安装**（`pip install sqlalchemy_dm` 找不到包是正常的）。
+  - Set-Location "D:\dmdbms\drivers\python\sqlalchemy"   # 或 dmSQLAlchemy2.0
+  - & $Python -c "from sqlalchemy import create_engine; e=create_engine('dm+dmPython://u:p@host:5236'); print(e.dialect.name)"
+  - **安装后自检（2026-12-09 新增工具）**：
+  - **当前阻塞转为网络**：`192.168.1.111:5236` TCP 不通，连接报 `[CODE:-70028] 创建SOCKET连接失败`。驱动层已就绪，需 DBA 确认库服务已启动、主机/端口正确、网络可达后再跑 `ping` 与后续 D1–D7。
+  - 如果导入时报 DLL 缺失，还需安装达梦客户端运行库，并将对应 `bin` 目录加入离线机的 `PATH`。Windows 包不能直接复制到 Linux 使用，离线制品必须按目标系统与 Python 3.11 准备。
+
+### 09-达梦适配与向量方案.md
+  - 达梦实机 D1/D2 因 `192.168.1.111:5236` 从本机 ping 100% 丢包而**未执行**，需在离线机上补做。
+  - set DATABASE_URL=dm+dmPython://AIASSISTANT:<密码>@<主机>:5236
+  - **2026-12-09 脚本返工（第三轮审查 V1–V5）**
+  - 达梦无 pgvector 扩展，P1 采用 `VectorStore` 抽象 + `DmBlobVectorStore`：
+
+### 10-P1方案.md
+  - 把 P0 的 501 占位变成可用的**知识库 + 模型底座**：能建库、传 PDF/Word/MD/TXT 并解析成可检索的切片、能管理模型供应商并「获取模型」自动拉取列表。验收标准按规格 §9：**上传后状态变 ready，模型列表可自动拉取**。
+  - P1 **不做**应用编辑器、对话、SSE、引用溯源（那是 P2），但要把 P2 需要的接口形状和数据表在 P1 就定好，避免返工。
+  - **决策（2026-11-29 确认）**：采用 `VectorStore` 抽象 + `DmBlobVectorStore`——embedding 以 `float32` 字节存达梦 `BLOB`，检索时按 kb_id 取向量矩阵，numpy 余弦**精确检索**（非近似 ANN）。不引 Milvus/Qdrant，不用 FAISS，不用 pgvector。
+  - 1. **规模匹配**：≤100 用户、单服务器，上限 10 万 chunk × 4KB ≈ 400MB。这个量级精确检索完胜 ANN——召回率 100%、numpy 矩阵运算毫秒级，没必要用有召回损失的近似检索。
+  - 2. **零新组件**：向量数据留在达梦主库，不引入异构存储，符合离线极简原则（技术方案 §3.2）与国产化硬约束。
+  - 3. **可替换**：`VectorStore` 接口隔离，将来规模上来换实现不动业务代码。
+  - **风险与对策**：达梦实机不可达，BLOB 字节序与驱动稳定性尚未验证——列为 P1 第 1 步 POC；实机到位前用 SQLite 跑通同一抽象。这是 P1 最大的技术不确定性。
+  - **不做** OCR（扫描件 PDF 会解析出空文本，明确标 failed + 提示「扫描件需二期 OCR」）。**切块**用递归字符分割（`chunk_size` 默认 500、`chunk_overlap` 默认 50，建库时可配），保留 `page_no` 供 P2 引用溯源。
+
+### 11-P2方案.md
+  - system_prompt (Text), variables (JSONText), model_id (String(36)),
+  - summary_up_to (String(36)|null),        # 摘要覆盖到的最后一条 message id
+  - summary_version (Integer, default=0),
+  - covered_up_to (String(36)),             # 覆盖到的 message id
+  - token_usage (JSONText|null),            # compact 本身的模型开销，P3 统计可复用
+  - 统一前缀 `/api/v1`，响应包 `{code,message,data}`；SSE 端点不走统一响应包。
+  - data: {"index":1,"document_id":"...","chunk_id":"...","page_no":3,"snippet":"...","filename":"售后规范.pdf"}
+  - data: {"summary_version":2,"covered_up_to":"msg_xxx"}   # 异步压缩完成时可选推送
+
+### 12-P3方案.md
+  - 把首页/用户中心/设置从占位变成真实数据驱动的页面，并启用截图 07 的通用对话——让用户不看应用也能直接问，且所有统计数字与真实行为对得上。
+  - P0/P1/P2 已有 20 张表。P3 复用现有表即可支撑统计与通用对话，**不建新表、不出迁移 0008**。
+  - **结论：P3 不新增迁移。** 若后续要按 token 数统计，再建 `usage_logs`（二期）。
+  - **口径补充（2026-12-08 审查整改）**
+  - id, user_id, assistant_id(NULL=通用对话),  # P2 已支持 NULL
+  - `StatsOverviewOut` 字段保持兼容（前端已按此渲染），只把默认 0 换成真实聚合值。
+  - 复用 P2 会话端点，新增"无 assistant 会话"入口：
+  - **约束**：所有会话查询强制 `user_id = 当前用户 AND assistant_id IS NULL`；跨用户或拿到工作室 session_id 一律 404，防止串话。
+
+### 13-通用对话增强方案.md
+  - 让通用对话在不微调模型的前提下：系统管理员在通用对话里维护一套普通用户看不见的单位知识与分类；用户提问时先判断意图、命中分类知识库，回答中带文献式引用；上下文压缩阈值 16k，换模型不影响知识与记忆。
+  - **结论**：不是从零做 compact，而是「补齐预算裁剪 + 16k token 触发 + 接入管理员维护的私有知识与引用」。
+  - id            String(36) PK
+  - name          String(60)      # 展示名，如「单位制度」
+  - description   String(500)     # 路由语义描述（向量兜底用）
+  - kb_id         String(36) FK -> knowledge_bases.id（系统账号名下）
+  - priority      Integer default 0
+  - 迁移 `0010_general_kb.py`（`down_revision = "0009_retrieval_meta"`）：
+
+### 14-S2R1-测试要点.md
+  - 1. 普通用户登录，在通用对话页新建会话，记下 session_id。
+  - 3. 通用对话页自己的详情/改名/删除/历史应正常：改名后列表标题变化，删除后历史里消失。
+  - 1. 在工作室应用里开一个会话，记下 session_id。
+  - 2. 用该 id 访问 `GET /general/sessions/{id}`、`GET /general/sessions/{id}/messages`、`DELETE /general/sessions/{id}`、`POST /general/sessions/{id}/chat` → 期望全部 **404**。
+  - 3. 通用对话的历史列表里不出现该会话。
+  - 1. 在工作室开会话并发几条消息 → 删除该应用。
+  - 2. 该会话仍可用 `GET /sessions/{id}` 和 `GET /sessions/{id}/messages` 看到历史 → 期望 **200**。
+  - 3. 但 `POST /sessions/{id}/chat` → 期望 **404**（应用已删，不能继续对话）。
+
+### 15-百炼嵌入联调记录.md
+  - 命令：`python -m scripts.eval_rag --top-k 8 --out reports/rag_eval_bailian_baseline.csv`
+  - **语义命中验证**：问「出差住酒店能报多少钱」（不含原词"住宿费/限额"），命中"差旅与报销制度" 0.613，第二名 0.240——语义检索成立，管道正确。
+  - **结论**：检索管道（切块→入库→真实嵌入→余弦检索→引用）本身没问题；当前缺口是**拒答阈值**和**排序/召回增强**（专项方案 S1/S3）。
+  - **评测结论（诚实记录）**：同一 10 题样例、切片级判分，纯向量与混合检索均为
+  - **recall@4 0.875 / MRR 0.8125**——混合检索未带来提升。原因是样例库太小、
+  - 唯一失败的可答题 N03 属评测集标注跨节问题，BM25 也救不回。近似文档干扰集
+  - （研发600/销售800/旧版400、编号 K3-2024）两组 top1 也一致。**混合检索的收益
+  - 需 50–100 道真实脱敏题验证，当前不构成"已证明有效"的结论**；代码就绪、
+
+### P0-验收复核报告-2026-11-29.md
+  - **docs/07 中 13 项本机可验证的声明，我独立复现 12 项全部通过，1 项（`vite build`）因沙箱禁止子进程无法复跑。未发现功能性缺陷。**
+  - 同时新发现 2 处工程风险（不改功能，但影响交付一致性）：
+  - 1. `server/Dockerfile` 的 CMD 未带 `--proxy-headers`，绕过 compose 直接 `docker run` 时客户端 IP 会退化为反代地址，按 IP 的限流/锁定退化成全局限制。
+  - 2. `alembic/versions/0001_init.py` 仍创建 `users.email`，由 0002 删除；`downgrade` 会让 email 列回归。"去邮箱"只在 head 成立，历史迁移语义未同步。
+  - 覆盖 T1–T9 全部验收口径，外加 8 项项目测试未覆盖的组合：
+  - **R1（中）· Dockerfile 与 compose 的启动参数不一致**
+  - **R2（低）· 0001_init 仍在建 `users.email`**
+  - "去邮箱"只体现在 0002 的 `drop_column`。`alembic downgrade -1` 后 `email` 列回归（我实测确认）。对新装环境无影响（upgrade 到 head 即无 email），但历史迁移与规格 §5 已互相矛盾，和 docs/00 强调的"基线唯一"原则相悖。
+
+### P0-验收复核报告-v2.md
+  - **判定有效**：docs/07 所说"本机现有库结构与新迁移结果一致，无需重建"成立——我拿真实 demo 库副本比对过列集合，逐列相同。上轮报告的 R2 已消除。
+  - **R4（低）· compose 与本地 `.env` 的 `DATABASE_URL` 不匹配**
+  - **R5（极低）· squash 迁移的兼容边界**
+  - 0001/0002 的 revision id 未变。若某个环境曾用**旧版 0001**（建 email）迁移过并停在 0001，升级到新 0002 后 `email` 列会残留（新 0002 不再删除它）。0001 从不是交付态，风险可忽略；只需在接受"历史中间态库"时留意。
+  - **可以进入下一阶段（P1 / 达梦实机）。** 上轮两项工程风险已闭环，且不是"改了文档"，是代码链路真正收敛；后端功能面在我这套独立用例下没有发现缺陷。剩余未复核项全部由环境能力决定，与代码质量无关——达梦实机到位后，把 `smoke_live.py` 的 `ZY_DB`/`DATABASE_URL` 指过去即可复用同一套 40 项验收。
+
+### P1-复测报告-2026-12-01.md
+  - 值得肯定的一点：新增测试不只验证"错误暴露"，还验证了"普通异常仍然脱敏"（`RuntimeError("sqlite3 path: D:/secret/...")` 不得外泄路径），说明修复没有把安全边界一起拆掉。
+  - failed  文档解析失败，请确认文件未损坏、未加密
+  - 复测后（`ZY_MODE=baddim`，mock 故意返回 8 维）：
+  - PASS  EM-03 维度不匹配 -> failed 且 error_msg 点明维度
+  - failed 嵌入维度不匹配：期望 1024，实际 8
+  - PASS  EM-04 失败文档不产生切片   chunks=0
+  - PASS  EM-05 失败后知识库统计不计入   0
+  - ==== MODE=baddim  4/4 passed
+
+### P1-复测报告-2026-12-03-重构后.md
+  - 嵌入维度不匹配：期望 1024，实际 8
+  - 嵌入维度不匹配：期望 1024，实际 8；请在 .env 中设置 EMBEDDING_DIM=8 与模型实际维度一致
+  - 1. **最大嵌套 3→4**：来自 `services/embedding.py` 的分批重试逻辑（`async with` → `for` → `try`）。属于"为可重试性付出的复杂度"，可接受；若后续再加分支建议抽小函数。
+  - 2. **最大文件 309 行（admin.py）**：仍是全仓最大文件，可维护性 4 分未提升的直接原因。建议按"用户管理 / 邀请码 / 注册设置"拆三个路由模块。
+  - 3. **后端 LOC +113**：其中注释/docstring 增加约 60 行，代码净增有限；注释增量换来可读性 +3 分，性价比高。
+  - powershell -ExecutionPolicy Bypass -File scripts/start-local.ps1
+  - $env:ZY_MODE='fallback'; python review/p1/smoke_p1.py   # 57/57
+  - $env:ZY_MODE='real';     python review/p1/smoke_p1.py   # 59/59
+
+### P1-测试计划.md
+  - **入口**：迁移链通过 + 83 项 pytest 绿 + ruff/tsc/eslint 无 error + 备份库可回滚。
+  - **出口（本轮 P1 可签收的最小集）**：
+  - 1. 所有 L1–L4 用例通过（B/C/D/E/F/G 组无 FAIL）；
+  - 2. 无 P0/P1 级缺陷；F-01 这类"错误信息误导"需修复或登记为已知；
+  - 3. 跨用户隔离用例 100% 通过（安全底线）；
+  - 4. 达梦 J 组与真实嵌入 E7 可**单独挂起**，但必须在验收报告里显式标"未验证"，不得写成通过；
+  - 5. 前端 H 组未测时，验收结论只能是"后端可签收，前端待走查"。
+  - **F-01（低-中）· 嵌入维度不匹配时错误信息误导用户**
+
+### P1-验收报告.md
+  - `KB-04` 显示 `embedding_model="configure-in-p1"`、`dim=1024`。机制正确（建库时快照），但值不可用于生产；真实端点到位后需重建历史库或标记"需重建"。
+  - 暖查远优于目标；冷加载（缓存未命中首次查询）已超目标，达梦 BLOB 读取通常更慢。建议验收口径明确"P95 指暖查"，并考虑启动/上传后异步预热。
+  - 返回 `{"db":"up","redis":"up","embedding":"fake"}`，运维可一眼看出当前是演示向量还是真实模型——建议保留并写进 docs/05。
+  - $env:DATABASE_URL='sqlite:///D:/deepseek_workspace/review/live/e2e.db'
+  - $env:UPLOAD_DIR='D:\deepseek_workspace\review\e2e\uploads'
+  - $env:REDIS_URL='redis://127.0.0.1:6379/0'
+  - cd D:\deepseek_workspace\review\snap4\server
+  - python -m uvicorn app.main:app --host 127.0.0.1 --port 8080
+
+### P2-第三轮测试报告-2026-12-03.md
+  - **现象**：故意用 Kimi 不接受的 `temperature=0.3` 发起对话，SSE 返回的仍是通用文案 `模型服务暂时不可用，请稍后重试`，看不到 `invalid temperature: only 1 is allowed`。
+  - if 400 <= resp.status_code < 500:
+  - **回归测试建议**：在 `test_adapter_stream_real.py` 里加一例——本地 SSE 服务返回 400 + `{"error":{"message":"invalid temperature"}}`，断言抛出的 `UpstreamError` 文案包含 `invalid temperature`。
+  - 第一次跑 UI 走查时 09 号用例失败（只有引用、无正文）。排查链路：
+  - 1. 直接 HTTP 复现 → 后端 SSE 返回 `error`，不是前端渲染问题；
+  - 2. 适配器直连 mock → 正常输出 delta，说明代码没问题；
+  - 3. 定位到 8080 上跑的是**修复前的旧进程**（`start-local.ps1` 幂等跳过，没真正重启）。
+  - 重启 8080 后 UI 14/14。**教训已记入测试约定**：官方栈代码更新后必须确认后端进程启动时间晚于文件修改时间，不能只看端口在听。
+
+### P2-第二轮测试报告-2026-12-03.md
+  - **现象**：任何一次真实对话都立即失败，前端收到 `error: 服务异常，请稍后重试`，助手消息不落库（只留用户消息）。
+  - **证据 1**：P2 冒烟 28/50，22 项失败集中在对话链路：
+  - PV-01 draft 可预览且返回 SSE    200 events=['reference','reference','error']
+  - CH-01 SSE 200 且有引用与正文    200 refs=2 deltas=0
+  - CH-11 落库两条消息（user/assistant） n=1
+  - CP-01 六轮后触发压缩              version=0
+  - **证据 2**：直接调用适配器，拿到完整堆栈：
+  - File "app/adapters/openai_compatible.py", line 53, in stream_chat
+
+### P2-第五轮测试报告-百炼双模型.md
+  - **与 Kimi 的对比**：百炼的延迟明显更低（正文首字 ~1.8s vs Kimi 8–12s），且默认参数（`temperature=0.7/top_p=0.9`）可直接使用——**不需要**像 Kimi K3.1 Pro 那样限制 `temperature=1/top_p=0.95`。这反向印证了 F2-07（模型级参数可配）的必要性：不同供应商约束差异很大。
+  - **F2-13（低-中）· capability 猜测只认 embed/rerank，多模态模型污染 LLM 下拉**
+  - **F2-14（低）· discover 全量落库后列表无分页/搜索**
+  - 百炼一次 discover 写入 **193 条**模型（两个供应商后列表共 396 条）。P1 方案明确"列表暂不分页"，但 193 条一次性返回、编辑器下拉无搜索，管理体验会明显变差。
+  - 建议：`GET /models` 支持 `q` 搜索与 `limit`，或 discover 时按 `enabled` 默认只落库常用模型。
+  - 第四轮的签收结论维持：**P2 可以签收**。本轮属于**增补覆盖**，没有发现阻塞问题：
+
+### P2-第四轮测试报告-最终验收.md
+  - 日志显示本轮大量 `429 Too Many Requests`：
+  - 对话上游返回错误（429）：模型服务繁忙（429），已重试仍过载，请稍后再试
+  - 会话 74cc0a2f… 压缩失败：HTTPStatusError: Client error '429 Too Many Requests'
+  - 用户消息因此只有部分落库，未达到 12 条压缩阈值；同时 `complete()` 拿到的也是 429。第三轮在同样代码路径上已生成 288 字摘要，**因此不算功能回归**，但由此得到 F2-12：
+  - **F2-12（低）· compact 的非流式补全没有重试**
+  - `complete()` 直接 `resp.raise_for_status()`，429 即失败；而 compact 失败按 D13 只记日志 → 限流时"记忆"更容易静默失效。
+  - 建议：把 F2-09 的重试抽成公共 `_send_with_retry()`，`stream_chat` 与 `complete` 共用（non-stream 可对 429/5xx 都重试）。
+  - **P2 可以签收。** 依据：
+
+### P2-首轮测试报告-2026-12-03.md
+  - 1. `stream_reply` 先落用户消息、再发 reference、最后发 delta——即使客户端收到引用后立刻断开，用户的问题也不会丢；
+  - 2. 客户端中断或上游异常时，非空的部分回答仍会落库；
+  - 3. `ensure_upstream_ready` 在返回 `StreamingResponse` **之前**校验模型可用，所以「模型停用」是 400 JSON 而不是断流；
+  - 4. compact 用 Redis `SET NX EX` 加锁，拿不到锁就跳过，避免并发重复摘要；
+  - 5. 摘要把 `covered_up_to` 之前的消息标记 `is_compacted=true` 但**不删原文**，可回溯。
+  - **验收对齐**：方案 §9 的「调试预览 SSE 逐字输出」「回答附引用 chip 显示 PDF 页码与原文片段」「查看历史记录」三条，在真浏览器里成立。
+  - **明细**（后端 62 文件 / 4821 行）：
+  - **F2-01（文档漂移，低）· `docs/11-P2方案.md` 状态行过期**
+
+### P3-复测报告-LT01-02-03.md
+  - 代码：`modelParams.ts:52`、`api.ts:62/68` 都在 label 后补了空格。
+  - 浏览器实测 toast 文本：`最大 token 不能超过 32768`（见 `shots/09-param-limit-toast.png` 及其放大图 `09-toast-zoom.png`）。
+  - **验证方式**：用 `--log-config` 显式把 root 提到 INFO，跑一个真实超预算会话（5 轮，每轮 7900 字输入 + 约 3000 字输出），第 5 轮日志出现：
+  - INFO zhiyu.chat: 会话 e15976fb-… 上下文预算裁剪：丢弃 2/8 条历史（max_tokens=32768）
+  - 1. `main.py` 加 `logging.basicConfig(level=settings.log_level or "INFO")`，让应用 logger 有 handler；
+  - 2. 或把这句改成 `logger.warning`（`lastResort` 会打印），代价是噪声稍大。
+  - `docs/12-P3方案.md` §14 已写明：换 128k 模型时改 `context_budget.py` 常量，按模型配置窗口需要新字段+迁移，超出本次范围。与报告建议一致。
+  - 长文截图 `shots/10-long-answer.png` 里依旧是原文：
+
+### P3-复测报告-LT01-04.md
+  - toast 与 422 映射均为「最大 token 不能超过 32768」（上轮已用 DOM 文本确认，本轮代码未再变动）。
+  - **验证方式按你的要求：不传 `--log-config`，直接起 uvicorn（与 `start-local.ps1` 相同的启动方式）**，然后跑真实超预算会话（5 轮，每轮 7900 字输入 + 约 3000 字输出，`max_tokens=32768`）。
+  - 第 5 轮 stderr 直接出现：
+  - 2026-12-09 17:20:21,481 INFO zhiyu.chat: 会话 7de9adf4-… 上下文预算裁剪：丢弃 2/8 条历史（max_tokens=32768）
+  - **一个小观察**：Windows 控制台默认代码页（GBK）下，中文日志在捕获输出里会显示成乱码（`会话` → `�Ự`）。日志本身是 UTF-8，重定向到文件或 UTF-8 终端正常；如果要求控制台可读，可在启动脚本里设 `chcp 65001`，或日志文案改英文。不影响功能。
+  - 截图：`shots/11-markdown-rendered.png`（同屏可见助手渲染结果与用户消息原样显示）。
+  - **LT-05（低，可读性）· Markdown 列表没有项目符号/序号**
+  - 另外说明一下 `##` 映射成 `h3`（`level+1`）——页面里 `h1` 是应用标题、`h2` 被布局占用，这个偏移是合理的，不算问题。
+
+### P3-复测报告-R1-S2.md
+  - 这正好覆盖了 Kimi 那类"只接受 temperature=1"的模型：之前压缩固定参数会 400，现在会跟随模型配置。
+  - **F1（中高，部署阻塞）· 一键启动不执行迁移，旧库升级后所有会话接口 500**
+  - `start-local.ps1` 里没有任何 `alembic` 调用（实测 grep 为空）。项目库仍是 `0007` 时，`Conversation` ORM 已包含 `kind` 列，于是：
+  - GET  /api/v1/general/sessions      -> 500
+  - POST /api/v1/general/sessions      -> 500
+  - 后者说明**不止通用对话**：工作室的会话列表/详情/聊天同样会 500。我手动执行 `alembic upgrade head` 后接口立即恢复（历史回填 10 general / 8 studio）。
+  - 1. `start-local.ps1` 启动后端前跑 `python -m alembic upgrade head`；
+  - 2. 或在应用启动时比对 `alembic_version` 与代码 head，不一致就**明确报错并提示执行迁移**（比 500 好排查）。
+
+### P3-第二轮测试报告-新格式与全系统.md
+  - **联动校验**：10 个成功文档各自产生 1 条 `kb_ready` 通知（差值 10/10，符合配置开关设计）；新格式文档可被 `/retrieval/search` 命中。
+  - 1. **`bad.xlsx` 走通用错误文案**：「文档解析失败，请确认文件未损坏、未加密」。行为可接受（未泄漏内部细节），但若想更友好，可捕获 zip/BadZipFile 后返回「不是有效的 Excel 文件」。
+  - 2. **`parsing.py` 嵌套升到 6 层**（WPS 嗅探的 zip→docx/xlsx/pptx 分支），`chat_service.py` 402 行仍是最大文件——可维护性继续停在 3 分。建议把 WPS 嗅探拆成 `_sniff_wps_kind()`。
+  - 3. **20MB 上限未专门测**（需要构造大文件），代码里常量与错误文案都在，建议下轮补一条边界用例。
+  - **P3（不含通用对话）可以签收**：
+  - **仍未覆盖**（外部条件/按决策排除）：通用对话、达梦实机、100 用户并发、真实嵌入语义。
+
+### P3-长文本与参数上限测试报告.md
+  - 长输出的首字延迟明显高于短问答（16.8s vs 2s），原因是推理模型先出 reasoning 再出正文；前端已有 reasoning 事件可渲染，不会显示为"卡死"。
+  - 应用 `max_tokens=32768`（输入预算 ≈ 65k − 2k 余量 − 32k 输出 ≈ 30k），连续 6 轮、每轮 8000 字输入：
+  - prompt_tokens: 4873 → 9697 → 14521 → 19345 → 24169 → 24169
+  - 第 6 轮**回落到与第 5 轮相同**（24169），说明历史被按预算裁剪后不再增长；6 轮全部 200，无上下文超限报错。这是本轮最关键的验证点：提高输出上限没有导致窗口被打爆。
+  - 把模型级参数设为 `temperature=0.5 / top_p=0.8 / max_tokens=4096` 后，编辑器打开即回显 `0.5 / 0.8 / 4096`；恢复模型参数为空后回显 `0.7 / 0.9 / 2048`（系统默认）。与后端 `ModelParams` 一致，参数面板文案也更新为「参数（默认显示当前生效值，修改后即为应用自定义）」。
+  - **LT-01（极低，文案）· 提示语缺空格**
+  - toast 实际是「最大 token**不能超过** 32768」——`label`（"最大 token"）与「不能超过」直接拼接，中文里读起来像"token不能"，建议改成 `最大 token 不能超过 32768`（在 `validateParam` 里给 label 后加空格或补「不能超过」前空格）。
+  - **LT-02（低，可观测性）· 预算裁剪是静默的**
+
+### P3-首轮测试报告-2026-12-09.md
+  - **F3-01（低）· 已实现模块下的未知子路径返回 501**
+  - `placeholders.py` 的 `future_modules` 仍是 `{"sessions","tasks"}`，而这两个模块 P2/P3 早已实现。实测：
+  - GET /api/v1/sessions/x/y  -> 501 该功能将在后续阶段开放
+  - GET /api/v1/tasks/x/y     -> 501 该功能将在后续阶段开放
+  - GET /api/v1/charts/x/share-> 404 接口不存在   ← 分享已按决策移除，正确
+  - 后果：客户端/运维看到 501 会以为"功能未上线"，而实际只是路径写错。建议把 `future_modules` 清空（或只保留真正未实现的模块），已实现模块的未知路径统一 404。
+  - **F3-02（低-中）· 失败重试会在历史里留下两条相同的用户提问**
+  - P2 的设计是"失败也先落用户消息"（保证用户看得到自己问过什么），P3 的重试直接再发一次，于是同一条问题在历史与 compact 摘要里各出现两次。建议二选一：
+
+### RAG真实嵌入验收报告-2026-12-10.md
+  - `scripts/eval_rag.py` 的判分是**文档级**（`hit.document_id == question.doc`），而且题库里的 `must_contain` **完全没有被使用**。样例库只有 2 篇文档/库，问题又绑定到文档，于是「命中同库任一文档」就得分——recall@4=1.0 是饱和值，不是检索能力。
+  - **结论**：检索管道没问题，但「recall 1.0」是评测粒度造成的假象。要按《专项方案》§2 的指标验收，必须先把判分改到切片级并真正使用 `must_contain`（我这边已有可复用的对照实现：`check_rag_independent.py` / `check_rag_longdoc.py`）。
+  - 可答题 top1 区间 0.538–0.825。**0.498 已经贴近可答题下限 0.538**，现在没有阈值，无答案题照样返回片段、等于鼓励模型硬答。专项方案 S3 的拒答阈值需要更大样本（50–100 题）才能标定，当前 10 题样本标不出来。
+  - **R1（中）· 评测脚本粒度错误，基线数字不可用于验收**
+  - `eval_rag.py` 只比文档名、忽略 `must_contain`，在 2 篇/库的样例上必然 1.0。建议：判分改为「命中切片且切片包含 must_contain」，并按题型输出 recall/MRR；否则后续 S1/S2 的调参没有可信尺子。
+  - **R2（中）· 切片会拆散答案，粗切片又让引用不精确**
+  - 150 字切 48 片时出现「第5类/45元」跨片；500 字切 12 片时一片覆盖约 8 节，答对了也指不准出处。这正是专项方案 S2「结构化切块（段落/标题/表格行，300–600 token，带 section_path）」要解决的，建议优先。
+  - **R3（中高）· 索引 stale 无校验，换模型后返回的是"错误结果"而非"搜不到"**
+
+### 六维质量对比说明-2026-12-03.md
+  - 规范硬规则：中文注释占比 <80% 则可读性封顶 2 分。基线后端 77 行注释全英文、docstring 覆盖 19%，直接触顶。
+  - 新增 `tests/test_fault_injection.py` 6 项：
+  - 1. 嵌入服务超时 → `EmbeddingError`；
+  - 2. 嵌入服务 500 → `EmbeddingError`；
+  - 3. 达梦驱动缺失 → 中文 `RuntimeError`；
+  - 4. 数据库断连 → `/health` 503 + `db=down`，不泄漏堆栈；
+  - 5. Redis 挂掉 → `/health` 503 + `redis=down`，不泄漏内部错误；
+  - 6. Redis 挂掉时登录限流 fail-closed（不静默放行）。
+
+### 删除用户级联测试报告.md
+  - 全库：18 用户 / 9 知识库 / 9 应用 / 30 会话 / 112 消息。
+  - 全库：**17 用户 / 8 知识库 / 8 应用 / 29 会话 / 110 消息**——正好减少该用户的那一份，别人的数据未受影响。
+  - `audit_logs` 总数 132 未减少；该用户作为 actor 的记录被置空（actor_id NULL 共 5 条），`user.delete` 审计记录保留（4 条）。这是**正确行为**——审计不能因为删账号就消失。
+  - `admin.py:298` 的注释写着「显式删除从属记录（SQLite/达梦对级联删除支持不一致）」，但实际显式删除的只有：
+  - 1. 在 `delete_user` 里补齐显式删除（与注释承诺一致），按依赖顺序：messages → conversations → assistant_kb_bindings → assistants → document_chunks → documents → knowledge_bases；
+  - 2. 增加一条 pytest（SQLite 上跑）断言删用户后上述表计数为 0，防止以后改坏；
+  - 3. 达梦接通后补一条同样的集成用例。
+
+### 最终验收报告-2026-12-09.md
+  - 1. **移除百炼联调配置**：供应商「阿里云百炼」、模型 `qwen4-max`，以及项目 `.env` 里的 `MODEL_HOST_ALLOWLIST=...,dashscope.aliyuncs.com`（注释已标「交付前应删除」）。离线内网版本不应保留外部域名。
+  - 2. **清理测试数据**：项目库里的 `p3_admin`、`p3_ui`、`p3-ui-mock-*` 供应商、P3 测试应用/会话/知识库；`live/*.db`、`review/p3/uploads` 均为测试产物。
+  - 3. `npm run build` 请以编码侧结果为准——我的沙箱无法 spawn 子进程，跑不了 vite build；tsc/eslint 已全绿。
+
+### 混合检索复测报告-向量与关键字-2026-12-11.md
+  - 200 条 SKU（`SKU-2024-001` ~ `200`，每条单价/起订量/交期不同，措辞完全同构），问 `SKU-2024-017 单价`：
+  - 同一 KB 上 40 条编号查询（每 5 条取一条）：
+  - **关键字单路**（dense 短名单=0，只走 BM25）：**40/40 top1 正确**——对精确编号，BM25 本身就很强。
+  - **K1（中）· 分数量纲不统一**
+  - **K2（中）· 默认关闭且不可观测**
+  - **K3（低）· 高频字噪声**
+  - **K4（低）· 编号分词不归一**
+  - `SKU2024-017` 分词为 `["sku2024","-","017"]`，而文档里是 `["sku","-","2024","-","017"]`；本次靠 `017` 仍能命中，但换成纯字母编号（如 `AB2024XYZ`）在关键字单路下会失效。建议入库与查询前都做编号规范化（统一去/补分隔符）后再分词。
+
+### 混合检索验收报告-2026-12-10.md
+  - 唯一变化：口语题「买回来不满意怎么退」从第 2 名提到第 1 名。
+  - **H1（中）· 默认关闭，但缺少"当前模式"的可观测性**
+  - **H2（中）· 分数量纲混用，直接影响展示与未来阈值**
+  - **H3（中）· rerank 没有熔断，端点故障时每次检索都等满超时**
+  - 实测把超时设为 1s 时每次检索固定多 1.21s；默认 3s 时最坏每轮对话多 3s。当前只有"失败即降级"，没有"短时熔断"。建议：连续失败后在内存里熔断 30–60s，期间直接走 RRF。
+  - **H4（低-中）· S1 收益未被数据证实**
+  - 四套语料（精选 8 题 / 官方 10 题 / 60 编号 / 24 段对抗）都没有出现召回差异，仅 1 题排名从 2→1。建议在开启默认值前，用 50–100 条脱敏真实问题（含简称、错字、编号混写）复测，并贴出前后对比；否则「做完混合检索」缺少收益证据。
+  - **H5（低）· 关键词索引 TTL/容量与删库**
+
+### 知语AI-P0.5-修改建议汇总.md
+  - 2. 偏差登记（不改 `output/`，由项目侧承接）
+  - 4. 第 1 批：立即收口（S1–S9）
+  - 5. 第 2 批：护栏与迁移 0002（G1–G8）
+  - 6. 第 3 批：验收证据（T1–T9）
+  - 7. 第 4 批：达梦落地（D1–D7）
+  - 8. 第 5 批：交付物补齐（P1–P10）
+  - 10. Definition of Done
+  - 原则：**不改 `output/` 里的两份方案**（P0 方案 §0 明确"规格资产保持原样"），项目侧新增 `docs/00` 做偏差登记，并用 `docs/09` 承接达梦技术路线。
+
+### 知语AI-P1-修改意见与模型参数分层.md
+  - P1 的编码质量整体是好的：`VectorStore` 抽象干净、五阶段状态机 + 失败回滚正确、按页切片保留了 `page_no`、供应商 Key 用 Fernet 加密、跨用户隔离做到了「不存在与越权都返回 404」。
+  - 1. **修 P1 的硬伤**（Part III）——其中 4 条是签收门，不修会在验收现场直接暴露；
+  - 2. **把「模型参数」这件 P2 的事现在就定死**（Part II）——它决定 `assistants` 表结构、编辑器 UI、以及 `/chat/completions` 的入参契约。现在不定，P2 一开工就要返工。
+  - **关键点**：`HARD_LIMITS` 是**并集上限**，不是默认值。任何一层给出的值都要过它；越界即 422，不做静默 clamp（静默 clamp 会让用户以为改生效了）。
+  - Capability = Literal["LLM", "TEXT_EMBEDDING", "RERANK", "SPEECH2TEXT", "TTS"]
+  - temperature: float = Field(default=0.7, ge=0.0, le=1.5)
+  - top_p: float = Field(default=0.9, ge=0.05, le=1.0)
+  - max_tokens: int = Field(default=2048, ge=64, le=8192)
+
+### 知语AI-P1-收口改动清单.md
+  - **位置**：`server/app/api/v1/models.py` · `update_model`（约第 198-212 行）
+  - POST /models {"model_name":"dup","capability":"LLM"}            -> 200
+  - POST /models {"model_name":"dup","capability":"TEXT_EMBEDDING"} -> 200
+  - PATCH /models/{第二个 id} {"capability":"LLM"}                  -> 500 服务器内部错误
+  - 底层：`sqlite3.IntegrityError: UNIQUE constraint failed: models.provider_id, models.model_name, models.capability`
+  - raise BizError(404, "模型不存在")
+  - raise BizError(409, "同一供应商下已存在同名同能力的模型")
+  - raise BizError(409, "同一供应商下已存在同名同能力的模型") from exc
+
+### 知语AI-P2-审查改动清单.md
+  - **位置**：`web/src/features/studio/AppChatPage.tsx` · `send()` 的 `onEvent`（第 73-93 行）
+  - catch { /* 回读失败时退化为本地追加，不丢已显示内容 */ }
+  - **位置**：`server/app/services/chat_service.py` · `stream_reply`（第 110-166 行）、`_persist_reply`（第 169-203 行）
+  - **现象**：user 消息与 assistant 消息在 `_persist_reply` 里一起写，而该函数只在成功路径调用。实测上游 500 → 收到 `event: error`，但会话消息数**不变**；点“停止”触发 AbortController → 生成器被取消 → 同样不落库。
+  - db.commit()          # 失败/取消后用户仍能看到自己问过什么
+  - 1. 上游 500 → `event: error` 且消息数 **+1**（只剩用户问题）；
+  - 2. 流到一半点“停止” → 重开历史能看到“问答到一半”的完整前缀 + 用户问题；
+  - **位置**：`server/app/services/chat_service.py:30-40`（`_upstream`）、`server/app/api/v1/sessions.py:175-273`
+
+### 知语AI-P3-审查报告-第三轮.md
+  - `config.py:65-76` 新增 `validate_timezone`，捕获 `ZoneInfoNotFoundError / ValueError / KeyError` 并转成 `ValueError("TIMEZONE 不是合法时区：…")`；`test_config.py:57-64` 覆盖 `Asia/Shanghai`、`UTC`、拼写错误、空串四种。
+  - 实测：`pytest tests/test_config.py` 通过（本轮 32 passed 含此用例）。
+  - `docs/12:220` 现为：
+  - 反向（通用会话走 /sessions/*）按 2026-12-08 决策暂缓，见 §12 的 S2
+  - `docs/09` 已补 D7「server_default 时区语义」与时间精度的判定规则（保留微秒则不加 `messages.seq`，秒级则加迁移）。
+  - **现象**：脚本每个检查都 `metadata = MetaData()` 重新赋值，最后统一 `metadata.drop_all(engine)` —— 只作用于最后一次赋值（D7 的 `zhiyu_dm_probe_now`）。实测跑完后库里剩：
+  - **影响**：脚本会在**客户达梦库**里永久留下 6 张 `zhiyu_dm_probe_*` 表；`docs/09` 写的“所有探测在事务内回滚、结束时 DROP 临时表”与实现不符。更糟的是第 2 次运行 D7 时 `id=1` 可能与残留表冲突，得到误导性 FAIL。
+  - **实测旁证**：SQLite 上 `func.now()` 返回 `microsecond=0`，脚本打印“疑似秒级，需加 `messages.seq` 迁移”——但 SQLite 对 Python 传入的 datetime 是**保留微秒**的（P2 的消息排序实测正常）。也就是说这个判据在两个方向上都可能给出错误结论。
+
+### 知语AI-P3-审查报告-第二轮.md
+  - PASS trend has 7 points
+  - PASS TZ: 07:00 local message counted on today, not yesterday
+  - 新增 `TIMEZONE` 配置（默认 `Asia/Shanghai`）与 `.env.example` 条目；`docs/12` §11 第 7 条记录了原因。
+  - 以下三项属于通用对话范畴，已按用户要求跳过，`docs/12` §12 登记完整：
+  - **位置**：`server/app/core/config.py:40`
+  - **现象**：只有默认值 `timezone: str = "Asia/Shanghai"`，无校验。填错（如 `Asia/ShangHi`）时启动正常，**第一次打开首页或发消息**才在该请求里抛 `ZoneInfoNotFoundError` → 500，排查成本高。
+  - **验收**：`TIMEZONE=Asia/ShangHi uvicorn ...` → 启动即报错，不是运行时 500。
+  - 而 §12 明确 S2（“反之亦然”）暂缓。同一文档一处打勾、一处暂缓，会成为下次评审的争议点。
+
+### 知语AI-P3-审查改动清单.md
+  - **现象**：插入一条**本地 07:00** 的消息后，`/stats/trend` 的分桶结果是
+  - today=2   yesterday=1      （服务器 UTC 偏移 = 7:59:59.999999）
+  - `today` 的 2 条是初始消息（UTC 13:22），而 07:00 本地 = UTC 前一天 23:00，被分到了**昨天**。
+  - datetime.now(_tz()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+  - start_date = today - timedelta(days=days - 1)
+  - **验收**：复跑同一用例 → `today=3 / yesterday=0`（见 §四 用例 1）。
+  - GET /api/v1/sessions/{通用session_id}/messages  ->  200
+  - `sessions.py` 的 `_get_session` 只校验 `user_id`，没校验 `assistant_id` 是否为空；`GET/PATCH/DELETE /sessions/{id}` 对通用会话全部生效，只有 `/chat` 因为 `assistant=None` 被挡（返回 404「应用已删除」）。
+
+### 知语AI-审查报告-第五轮.md
+  - `parsing.py:22-51` `_guard_zip_bomb`（条目 ≤ 1 万、解压后 ≤ 200MB，超限 `BizError(400)`）+ `parsing.py:53-59` `_guard_extracted_size`（正文 ≤ 2000 万字符）。
+  - 用例 `test_zip_bomb_is_rejected` 覆盖。判断：通过。
+  - Schema 侧 `schemas/kb.py:35-44`（Create）与 `63-72`（Patch）都加了 `model_validator`。
+  - `MAX_CHUNKS_PER_DOCUMENT = 50_000`（`parsing.py:389`）作为兜底硬上限，超限抛 `ValueError` 由 `document_service._user_facing_error` 转成用户可见错误。用例 3 条。判断：通过。
+  - DM 相关 25 passed。**实机 D1–D8 未跑**（本机达梦库不可达），这一条仍留作上线前必须补的动作。
+  - 第四轮小项 3 原本只要求「先加个字符上限兜底」，编码实际做成了与工作室同口径的完整 token 预算裁剪——**行为变更比要求更大，但没有任何测试**：
+  - 这段新逻辑和刚出过 P0 的 `fit_history_by_budget` 是同一个函数、同样依赖「入参必须正序」，属于**在最容易复发的地方新增了无覆盖代码**。
+  - 建议补 2 条（照抄 P0 那两条的写法即可）：
+
+### 知语AI-审查报告-第四轮.md
+  - **现象（端到端，P2 探针）**：
+  - [A2-newest(40), U2(40), A1(40), U1-oldest(40)]
+  - 预算只够 2 条时 kept = ['A1', 'U1-oldest']   ← 保留了最旧，丢弃了最新
+  - .order_by(Message.created_at.desc()).limit(KEEP_RECENT_TURNS * 2)
+  - 1. `_build_messages` 的 roles 顺序必须是 `system / user / assistant / user`；
+  - 2. 给 4 条 DESC 历史 + 只够 2 条的预算 → 保留的是**最新两条**。
+  - 修法：解析前用 `ZipFile.infolist()` 汇总 `file_size`（建议 ≤200MB）与条目数上限；解析后限制总字符数/行数，超限抛 `BizError`。
+  - `step = max(1, chunk_size - overlap)`，而 API 只校验 `overlap < chunk_size`。实测：
+
+### 知语AI-检索质量专项方案.md
+  - 从**你们自己的文档**出题，50–100 条起步，覆盖四类：
+  - 1. 事实型（"七天无理由退货需要什么条件"）—— 60%
+  - 2. 编号/金额/专有名词（"第 17 条怎么规定""A 类工单多久响应"）—— 20%
+  - 3. 多轮追问（"那第二条呢""这个要多久"）—— 10%
+  - 4. 无答案（"你们支持跨境退货吗"）—— 10%
+  - {"q": "七天无理由退货需要什么条件", "kb": "售后库", "doc": "售后服务规范.pdf", "page": 3, "must_contain": ["商品完好", "配件齐全"], "answerable": true}
+  - {"q": "第 17 条怎么规定", "kb": "制度库", "doc": "员工手册.docx", "page": null, "must_contain": ["第十七条"], "answerable": true}
+  - {"q": "那第二条呢", "history": ["保修期是多久", "整机一年，主板三年"], "kb": "售后库", "doc": "保修政策.pdf", "page": 2, "answerable": true}
+
+### 知语AI-用户准入与账号管理改动清单.md
+  - **最快（30 秒）**：打开 `.env` 里的 `REGISTRATION_INVITE_CODE=`（12 位），直接把这个码发给需要注册的同事，注册页填上即可。
+  - sa.Column("id", sa.String(36), primary_key=True),
+  - sa.Column("code_hash", sa.String(64), nullable=False),      # sha256，不存明文
+  - sa.Column("code_hint", sa.String(8), nullable=False),       # 前 4 位，便于管理员辨认
+  - sa.Column("note", sa.String(120)),
+  - sa.Column("max_uses", sa.Integer(), nullable=False, server_default="1"),
+  - sa.Column("used_count", sa.Integer(), nullable=False, server_default="0"),
+  - sa.Column("created_by", sa.String(36), sa.ForeignKey(f"{PREFIX}users.id", ondelete="SET NULL")),
+
+### 知语AI-百炼嵌入联调方案.md
+  - 1. **验证管道而不是验证模型**：检索链路的正确性（切块、入库、余弦检索、引用注入）与 embedding 供应商无关；先用现成 API 把链路跑通，能快速暴露"切块太碎、top_k 太小、引用截断"这类工程问题。
+  - 2. **建立质量基线**：用同一套评测集在百炼上跑出 recall/MRR，再切回本地模型复测，差值就是"本地模型相对上限损失了多少"，便于决定是否值得换更大的本地模型。
+  - 3. **零部署成本**：不需要先解决 GPU 显存、模型下载、离线安装，联调期不被基础设施卡住。
+  - EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+  - EMBEDDING_MODEL_NAME=qwen3.7-text-embedding-flash
+  - EMBEDDING_DIM=1024          # 以 §3.2 实测为准
+  - EMBED_BATCH=10              # 单批文本条数，以 §3.2 实测上限为准
+  - MODEL_HOST_ALLOWLIST=localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,dashscope.aliyuncs.com
+
+### 结构化切片与R1R3R4验收报告-2026-12-10.md
+  - 新版 `eval_rag.py` 的判分改为「命中切片必须包含 `must_contain` 全部关键词」，并按题型分组。同一套 10 题样例：
+  - 按题型：`fact` 1.0 / `number` **0.667** / `multi` 1.0（MRR 0.75）。
+  - 失败明细里 **N03「员工手册第几条讲考勤」** 是典型：top1 明明是同文档（0.704），但该切片不含「第十七条」→ 判为未命中。这正是修复目标——「同文档无关段落不算命中」。
+  - 截图：`shots/18-kb-banner.png`。
+  - 用 3 篇 × 30 节的 Markdown + 1 个带表格 DOCX（`chunk_size=300, overlap=50`）：
+  - DOCX 表格（表头 城市类别/住宿上限/餐补 + 2 行数据）→
+  - 同一套 6 道「某一条规定」问题（答案只在某一段）：
+  - 这直接验证了「不硬切字符窗、按句/段/章节切」解决了上一轮发现的「第5类/45元 被拆散」问题。

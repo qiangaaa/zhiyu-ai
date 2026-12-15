@@ -1,0 +1,207 @@
+export type Theme = "light" | "dark" | "system";
+export type LandingPage = "portal" | "studio" | "chat" | "admin";
+
+export interface User {
+  id: string;
+  username: string;
+  display_name: string;
+  department: string | null;
+  employee_no: string | null;
+  phone_ext: string | null;
+  role: string;
+  status: string;
+  created_at: string;
+}
+
+export interface UserSettings {
+  theme: Theme;
+  language: "zh-CN" | "en-US";
+  default_landing_page: LandingPage;
+  notification_config: Record<string, unknown>;
+}
+
+export interface AuthPayload {
+  access_token: string;
+  expires_in: number;
+  user: User;
+  settings: UserSettings;
+}
+
+export interface MePayload { user: User; settings: UserSettings }
+export interface ProfilePayload { user: User; workspace_name: string }
+
+export interface AdminUser extends User {
+  workspace_name: string;
+}
+
+export interface RegistrationInvite {
+  id: string;
+  code_hint: string;
+  note: string | null;
+  max_uses: number;
+  used_count: number;
+  expires_at: string | null;
+  disabled: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface RegistrationSettings {
+  allow_self_registration: boolean;
+  require_invite: boolean;
+  active_invite_count: number;
+  master_code_configured: boolean;
+}
+
+export interface Assistant {
+  id: string;
+  workspace_id: string;
+  owner_id: string;
+  name: string;
+  description: string | null;
+  system_prompt: string;
+  variables: string[];
+  model_id: string | null;
+  status: "draft" | "published";
+  config: { model_params?: Record<string, unknown>; [key: string]: unknown };
+  kb_ids: string[];
+  params_source: "assistant" | "model_default" | "fallback";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSession {
+  id: string;
+  assistant_id: string | null;
+  title: string;
+  summary: string | null;
+  summary_version: number;
+  message_count: number;
+  last_active_at: string;
+  created_at: string;
+}
+
+export interface MessageReferenceItem {
+  index?: number;
+  id: string;
+  document_id: string | null;
+  chunk_id: string | null;
+  page_no: number | null;
+  snippet: string;
+  filename: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: string;
+  content: string;
+  reasoning_content: string | null;
+  token_usage: Record<string, unknown> | null;
+  is_compacted: boolean;
+  params_snapshot: Record<string, unknown> | null;
+  created_at: string;
+  references: MessageReferenceItem[];
+}
+
+export interface GeneralKbCategory {
+  id: string;
+  name: string;
+  description: string;
+  route_rules: string[];
+  kb_id: string | null;
+  enabled: boolean;
+  priority: number;
+}
+
+export type SseEvent =
+  | { type: "route"; data: { category: string } }
+  | { type: "reference"; data: MessageReferenceItem & { index: number } }
+  | { type: "delta"; data: { content: string } }
+  | { type: "reasoning"; data: { content: string } }
+  | { type: "compact"; data: { summary_version: number } }
+  | { type: "done"; data: { message_id: string | null; token_usage?: Record<string, unknown> } }
+  | { type: "error"; data: { message: string } };
+export interface StatsOverview {
+  assistants: number;
+  knowledge_bases: number;
+  documents: number;
+  monthly_conversations: number;
+  local_model_calls: number;
+}
+
+export interface KnowledgeBase {
+  id: string;
+  name: string;
+  description: string | null;
+  chunk_size: number;
+  chunk_overlap: number;
+  embedding_model: string;
+  embedding_dim: number;
+  doc_count: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface KbDocument {
+  id: string;
+  kb_id: string;
+  filename: string;
+  size: number;
+  mime_type: string | null;
+  status: string;
+  error_msg: string | null;
+  page_count: number | null;
+  text_page_count: number | null;
+  chunk_count: number;
+  created_at: string;
+}
+
+export interface ModelProvider {
+  id: string;
+  name: string;
+  base_url: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface AiModel {
+  id: string;
+  provider_id: string;
+  model_name: string;
+  capability: string;
+  display_name: string;
+  enabled: boolean;
+  params: Record<string, unknown>;
+  /** P3：是否支持深度思考（来自 params.supports_thinking）。 */
+  supports_thinking?: boolean;
+}
+
+export interface TrendPoint {
+  date: string;
+  messages: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: string;
+  content: string;
+  read: boolean;
+  created_at: string;
+}
+
+export interface NotificationPage {
+  items: NotificationItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  unread_count: number;
+}
+
+export interface RetrievalHit {
+  chunk_id: string;
+  document_id: string;
+  content: string;
+  page_no: number | null;
+  score: number;
+  score_kind?: "cosine" | "bm25" | "rrf" | "rerank";
+}

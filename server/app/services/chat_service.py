@@ -1,0 +1,554 @@
+"""对话编排：检索 → 上下文拼装 → 参数合并 → 上游流式 → 落库。"""
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import AsyncIterator
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.adapters.base import UpstreamError
+from app.adapters.openai_compatible import stream_chat
+from app.core.config import settings
+from app.core.context_budget import estimate_tokens, fit_history_by_budget
+from app.core.model_params import (
+    THINKING_MIN_MAX_TOKENS,
+    build_upstream_payload,
+    general_chat_params_for_model,
+    merge_studio_params,
+    supports_thinking,
+)
+from app.core.responses import BizError
+from app.core.secrets import decrypt_secret
+from app.models import (
+    Assistant,
+    AssistantKbBinding,
+    Conversation,
+    Document,
+    Message,
+    MessageReference,
+    Model,
+    ModelProvider,
+    User,
+)
+from app.models.base import new_id
+from app.services import general_knowledge_service, retrieval_service, sse
+from app.services.compact_service import KEEP_RECENT_TURNS
+
+logger = logging.getLogger("zhiyu.chat")
+
+
+def ensure_upstream_ready(db: Session, assistant: Assistant) -> None:
+    """前置校验：模型与供应商可用；在返回 StreamingResponse 之前调用。
+
+    否则异常会在 generator 首个 yield 前抛出，响应头已发出，
+    前端只能看到断流而收不到 error 事件。
+    """
+    if not assistant.model_id:
+        raise BizError(400, "应用未绑定模型，请先在编辑器中配置模型")
+    model = db.get(Model, assistant.model_id)
+    if model is None or not model.enabled:
+        raise BizError(400, "应用绑定的模型已停用，请联系管理员")
+    provider = db.get(ModelProvider, model.provider_id)
+    if provider is None or not provider.enabled:
+        raise BizError(400, "模型供应商已停用，请联系管理员")
+
+
+def _upstream(db: Session, assistant: Assistant) -> tuple[str, str | None, Model]:
+    """取应用模型的上游地址、密钥与模型记录。
+
+    端点已通过 ensure_upstream_ready 前置校验，这里只做零查询的防御式断言：
+    不重复查库，但把"调用方已校验"这个不变量写成代码，避免 P3 新增调用方
+    （分享页、定时摘要、批处理）忘记校验时出现 AttributeError 报 500。
+    """
+    model = db.get(Model, assistant.model_id) if assistant.model_id else None
+    if model is None:
+        raise BizError(400, "应用未绑定模型或模型已被删除，请先在编辑器中重新选择")
+    provider = db.get(ModelProvider, model.provider_id)
+    if provider is None:
+        raise BizError(400, "模型供应商不可用，请联系管理员")
+    return provider.base_url, decrypt_secret(provider.api_key_encrypted), model
+
+
+def _bound_kb_ids(db: Session, assistant_id: str) -> list[str]:
+    """列出应用绑定的知识库。"""
+    return list(db.execute(
+        select(AssistantKbBinding.kb_id).where(
+            AssistantKbBinding.assistant_id == assistant_id
+        )
+    ).scalars().all())
+
+
+def _recent_user_queries(db: Session, conversation_id: str, limit: int = 1) -> list[str]:
+    """取本会话最近几条**用户**提问，按由近到远返回。
+
+    调用发生在写本轮用户消息之前，所以最近一条就是「上一轮」。只用于多轮
+    指代补全（D2），不参与上下文拼装（那边有预算裁剪的独立逻辑）。
+    """
+    rows = db.execute(
+        select(Message.content).where(
+            Message.conversation_id == conversation_id,
+            Message.role == "user",
+        ).order_by(Message.created_at.desc()).limit(limit)
+    ).scalars().all()
+    return [content for content in rows if content]
+
+
+async def _retrieve_context(
+    db: Session, user: User, assistant: Assistant, query: str,
+    history_queries: list[str] | None = None,
+) -> tuple[list[dict], dict[str, str]]:
+    """按绑定知识库检索；返回引用列表与 document_id→filename 映射。"""
+    all_refs: list[dict] = []
+    filenames: dict[str, str] = {}
+    for kb_id in _bound_kb_ids(db, assistant.id):
+        hits = await retrieval_service.search_kb(
+            db, user, kb_id, query, top_k=4, history_queries=history_queries
+        )
+        # S3 阈值拒答：没有任何向量证据达到阈值时，不给模型任何片段，
+        # 避免它在无依据时硬答（refs=[] 会走"知识库无相关内容"分支）。
+        if retrieval_service.should_abstain(hits):
+            logger.info("会话检索拒答：kb=%s query=%s", kb_id, query[:40])
+            continue
+        refs = retrieval_service.hits_to_refs(hits)
+        for ref in refs:
+            doc = db.get(Document, ref["document_id"])
+            if doc:
+                filenames[ref["document_id"]] = doc.filename
+                ref["filename"] = doc.filename
+        all_refs.extend(refs)
+    # 按得分降序取前 4 条，避免多库叠加撑大上下文。
+    all_refs.sort(key=lambda r: r.get("score", 0), reverse=True)
+    top_refs = all_refs[:4]
+    # B4：hits_to_refs 每库都从 1 开始编号，合并后统一重排，
+    # 否则 system prompt 的 [1] 与界面引用 chip 对不上。
+    for index, ref in enumerate(top_refs, start=1):
+        ref["index"] = index
+    return top_refs, filenames
+
+
+def _build_messages(
+    db: Session,
+    assistant: Assistant,
+    conversation: Conversation,
+    user_input: str,
+    refs: list[dict],
+    max_tokens: int = 2048,
+) -> list[dict]:
+    """拼装上游 messages：系统提示词 + 摘要 + 预算内的最近历史 + 本轮输入。
+
+    max_tokens 参与输入预算计算：输出上限越高，留给历史的输入预算越小，
+    从而保证「输入 + 输出 + 余量 <= 65k 窗口」，提高输出上限不会撑爆上下文。
+    """
+    # D1：用完整切片注入（hits_to_refs 已按句末截到 1200 字），
+    # 不再用 content[:300] 的 UI 短摘要——那会把 300–600 字的结构化切片腰斩。
+    retrieved = "\n\n".join(
+        f"[{r['index']}] {r.get('content') or r['snippet']}"
+        + (f"（第 {r['page_no']} 页）" if r.get("page_no") else "")
+        for r in refs
+    ) if refs else "（知识库无足够依据：请直接说明知识库中没有相关内容，不要编造答案，建议用户补充文档或换个问法）"
+
+    # P3 S1：注入给模型的"当前时间"用展示时区，不能用 UTC，
+    # 否则本地上午 9 点会被说成凌晨 1 点。
+    now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M")
+    system = retrieval_service.render_system_prompt(
+        assistant.system_prompt, user_input, retrieved, now
+    )
+    if not refs:
+        system += "\n注意：知识库未检索到相关内容，请明确说明，不要编造政策或事实。"
+
+    messages: list[dict] = [{"role": "system", "content": system}]
+    if conversation.summary:
+        messages.append({
+            "role": "system",
+            "content": f"以下是此前对话的摘要，请据此保持上下文连贯：\n{conversation.summary}",
+        })
+
+    history = list(db.execute(
+        select(Message).where(
+            Message.conversation_id == conversation.id
+        ).order_by(Message.created_at.desc()).limit(KEEP_RECENT_TURNS * 2)
+    ).scalars().all())
+    # 输入预算：固定部分（system + 摘要 + 本轮输入）先占位，剩余额度的历史从近到远保留。
+    # 输出上限越高，历史预算越小，保证「输入 + 输出 + 余量 <= 65k 窗口」。
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(user_input)
+    # P0：DB 查询是 created_at DESC（最新在前），而 fit_history_by_budget 要求
+    # 入参为时间正序（它内部 reversed 从最新往回保留、最后 reverse 回正序）。
+    # 直接喂 DESC 会被反转两次 → 顺序错乱且预算不足时留最旧丢最新。
+    history_items = [
+        {"role": m.role, "content": m.content, "tokens": estimate_tokens(m.content)}
+        for m in reversed(history)
+    ]
+    kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
+    if len(kept) < len(history_items):
+        # LT-02：裁剪是静默的，至少留一条可观测日志，便于排查「模型忘了前文」。
+        logger.info(
+            "会话 %s 上下文预算裁剪：丢弃 %s/%s 条历史（max_tokens=%s）",
+            conversation.id, len(history_items) - len(kept), len(history_items), max_tokens,
+        )
+    for item in kept:
+        messages.append({"role": item["role"], "content": item["content"]})
+    messages.append({"role": "user", "content": user_input})
+    return messages
+
+
+@dataclass
+class _StreamState:
+    """一次流式对话的可变状态，供转发与落库阶段共享。"""
+
+    collected: list[str] = field(default_factory=list)
+    reasoning: list[str] = field(default_factory=list)
+    usage: dict | None = None
+    error: str | None = None
+    finish_reason: str | None = None
+
+
+async def _forward_stream(
+    base_url: str,
+    api_key: str | None,
+    payload: dict,
+    state: _StreamState,
+    show_reasoning: bool = True,
+) -> AsyncIterator[str]:
+    """转发上游事件为 SSE 帧，同时把内容累积到 state；不负责落库。"""
+    try:
+        async for item in stream_chat(base_url, api_key, payload):
+            if item["type"] == "delta":
+                state.collected.append(item["content"])
+                yield sse.event("delta", {"content": item["content"]})
+            elif item["type"] == "reasoning":
+                state.reasoning.append(item["content"])
+                if show_reasoning:
+                    yield sse.event("reasoning", {"content": item["content"]})
+            elif item["type"] == "usage":
+                state.usage = item["usage"]
+            elif item["type"] == "finish":
+                state.finish_reason = item.get("reason")
+    except asyncio.CancelledError:
+        state.error = "对话已中断"
+        raise
+    except UpstreamError as exc:
+        # F2-07：参数不合规等 4xx 保留上游具体原因，便于用户与运维定位。
+        logger.warning("对话上游返回错误（%s）：%s", exc.status_code, exc)
+        state.error = str(exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("对话上游调用失败：%s", type(exc).__name__)
+        state.error = "模型服务暂时不可用，请稍后重试"
+
+
+def _persist_user_message(db: Session, conversation: Conversation, content: str) -> None:
+    """先落用户消息：失败或中断时用户仍能看到自己问过什么。
+
+    F3-02 重试去重：若会话最后一条消息就是同内容的 user 消息（说明上一轮
+    失败后尚未产生 assistant 回复），重试直接复用它，不再新增一条，
+    避免历史与 compact 摘要里同一问题出现两次。
+    """
+    now = datetime.now(UTC).replace(tzinfo=None)
+    last = db.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if last is not None and last.role == "user" and last.content == content:
+        # 复用上一条失败的用户消息，仅刷新活跃时间。
+        conversation.last_active_at = now
+        db.commit()
+        return
+    db.add(Message(
+        id=new_id(), conversation_id=conversation.id, role="user", content=content,
+        created_at=now,  # 真实时间，不用 -1s 偏移（C1）
+    ))
+    conversation.last_active_at = now
+    db.commit()
+
+
+async def _run_stream(
+    db: Session,
+    conversation: Conversation,
+    *,
+    base_url: str,
+    api_key: str | None,
+    payload: dict,
+    refs: list[dict],
+    params,
+    user_content: str,
+    preview: bool = False,
+    route_name: str | None = None,
+    public_snippet: bool = True,
+    show_reasoning: bool = True,
+) -> AsyncIterator[str]:
+    """流式对话的共享内核：落用户消息 → 发引用 → 转发 → 落助手消息。
+
+    工作室对话与通用对话共用这段逻辑（P3 W3），差异只在
+    上游地址、请求体与引用列表，均由调用方准备好。
+    """
+    # 必须在发 reference 之前提交：客户端收到引用即断开时不能丢用户消息。
+    if not preview:
+        _persist_user_message(db, conversation, user_content)
+
+    if route_name:
+        # 通用对话的可选事件：前端可用它显示「本次参考了 XX 分类」。
+        yield sse.event("route", {"category": route_name})
+
+    for ref in refs:
+        # D1：refs 里的 content 是给 prompt 用的完整切片，不随 SSE 下发
+        # （前端只用 snippet 显示引用 chip，避免响应体积翻倍）。
+        public_ref = {k: v for k, v in ref.items() if k != "content"}
+        # 通用对话不授权查看原文：snippet 也不下发（历史接口同样剥空）。
+        if not public_snippet:
+            public_ref["snippet"] = ""
+        yield sse.event("reference", public_ref)
+
+    state = _StreamState()
+    assistant_msg_id: str | None = None
+    fallback_text = ""
+    try:
+        async for frame in _forward_stream(
+            base_url, api_key, payload, state, show_reasoning=show_reasoning,
+        ):
+            yield frame
+    finally:
+        # S2：无论正常结束、上游异常还是被取消，非空回答都落库。
+        # GeneratorExit/CancelledError 下不能 yield，只做同步落库。
+        if not state.collected and state.reasoning and not state.error:
+            # 思考过程吃完了输出预算，模型没有产出最终回答。不能静默空白：
+            # 落一条明确的兜底说明，并随 done 一起返回。
+            if state.finish_reason == "length":
+                fallback_text = (
+                    "思考过程较长，已用完本次输出上限，未生成最终回答。"
+                    "请重试，或关闭深度思考后再试。"
+                )
+            else:
+                fallback_text = "模型只输出了思考过程，没有生成最终回答，请重试。"
+            state.collected.append(fallback_text)
+        if not preview and state.collected:
+            try:
+                assistant_msg_id = _persist_assistant(
+                    db, conversation, "".join(state.collected),
+                    state.reasoning if show_reasoning else [],
+                    state.usage, refs, params
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("助手消息落库失败：%s", type(exc).__name__)
+
+    if state.error:
+        yield sse.event("error", {"message": state.error})
+        return
+    if fallback_text:
+        yield sse.event("delta", {"content": fallback_text})
+    if preview:
+        yield sse.event("done", {"message_id": None, "token_usage": state.usage, "preview": True})
+        return
+    yield sse.event("done", {"message_id": assistant_msg_id, "token_usage": state.usage})
+
+
+async def stream_reply(
+    db: Session,
+    user: User,
+    conversation: Conversation,
+    assistant: Assistant,
+    content: str,
+    preview: bool = False,
+) -> AsyncIterator[str]:
+    """逐条产出 SSE 事件字符串；preview 模式不写库。
+
+    只做编排：取上游 → 检索 → 拼上下文 → 参数合并 → 交给共享内核。
+    各阶段细节在辅助函数中，便于单测与维护（F2-03）。
+    """
+    base_url, api_key, model = _upstream(db, assistant)
+    # D2：多轮指代补全需要上一轮提问；此时本轮用户消息尚未落库，取到的就是上一轮。
+    recent_queries = _recent_user_queries(db, conversation.id)
+    refs, filenames = await _retrieve_context(
+        db, user, assistant, content, history_queries=recent_queries
+    )
+    for ref in refs:
+        if not ref.get("filename"):
+            ref["filename"] = filenames.get(ref["document_id"], "未知文档")
+
+    # 先合并参数：max_tokens 决定输入侧历史预算，必须在拼上下文之前拿到。
+    params, _source = merge_studio_params(
+        model.params, assistant.config.get("model_params") if assistant.config else None
+    )
+    if params.enable_thinking:
+        params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
+    # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。
+    messages = _build_messages(db, assistant, conversation, content, refs, max_tokens=params.max_tokens)
+    payload = build_upstream_payload(
+        model.model_name, messages, params, stream=True,
+        thinking_capable=supports_thinking(model.params, model.model_name),
+    )
+
+    async for frame in _run_stream(
+        db, conversation,
+        base_url=base_url, api_key=api_key, payload=payload,
+        refs=refs, params=params, user_content=content, preview=preview,
+        show_reasoning=params.enable_thinking,
+    ):
+        yield frame
+
+
+def resolve_general_model(db: Session, model_id: str) -> Model:
+    """校验通用对话所选模型：必须是已启用、供应商可用的 LLM。
+
+    可见性沿用 /models?capability=LLM：用户列表里能看到的模型都能切换。
+    """
+    model = db.get(Model, model_id)
+    if model is None:
+        raise BizError(400, "模型不存在，请刷新模型列表后重试")
+    if model.capability != "LLM":
+        raise BizError(400, "只能选择对话模型")
+    if not model.enabled:
+        raise BizError(400, "该模型已停用，请换一个")
+    provider = db.get(ModelProvider, model.provider_id)
+    if provider is None or not provider.enabled:
+        raise BizError(400, "模型供应商已停用，请联系管理员")
+    return model
+
+
+def ensure_thinking_supported(model: Model, enable_thinking: bool | None) -> None:
+    """深度思考开关前置校验：不支持就明确报错，不静默忽略（D2a）。"""
+    if enable_thinking and not supports_thinking(model.params, model.model_name):
+        raise BizError(400, "当前模型不支持深度思考")
+
+
+def _build_general_messages(
+    db: Session, conversation: Conversation, user_input: str, max_tokens: int = 2048,
+    knowledge_system: str | None = None,
+) -> list[dict]:
+    """通用对话上下文：内部知识 system + 摘要 + 预算内历史 + 本轮输入。
+
+    小项 3：通用会话原先只取最近 4 轮，长消息下仍可能撑爆 65k 窗口
+    （max_tokens 已提到 32768）。改为与工作室同口径的 token 预算裁剪。
+    W3：内部知识 system 计入 fixed_tokens，片段挤历史时由预算函数裁剪。
+    """
+    messages: list[dict] = []
+    if knowledge_system:
+        messages.append({"role": "system", "content": knowledge_system})
+    if conversation.summary:
+        messages.append({
+            "role": "system",
+            "content": f"以下是此前对话的摘要，请据此保持上下文连贯：\n{conversation.summary}",
+        })
+    history = list(db.execute(
+        select(Message).where(
+            Message.conversation_id == conversation.id
+        ).order_by(Message.created_at.desc()).limit(KEEP_RECENT_TURNS * 2)
+    ).scalars().all())
+    # DB 是 DESC，转时间正序后再进预算函数（同 P0 修法）。
+    history_items = [
+        {"role": m.role, "content": m.content, "tokens": estimate_tokens(m.content)}
+        for m in reversed(history)
+    ]
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(user_input)
+    kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
+    if len(kept) < len(history_items):
+        logger.info(
+            "通用会话 %s 上下文预算裁剪：丢弃 %s/%s 条历史（max_tokens=%s）",
+            conversation.id, len(history_items) - len(kept), len(history_items), max_tokens,
+        )
+    for item in kept:
+        messages.append({"role": item["role"], "content": item["content"]})
+    messages.append({"role": "user", "content": user_input})
+    return messages
+
+
+async def stream_reply_general(
+    db: Session,
+    conversation: Conversation,
+    model: Model,
+    content: str,
+    enable_thinking: bool = False,
+) -> AsyncIterator[str]:
+    """通用对话：规则/向量路由到管理员维护的单位知识，参数固定。
+
+    模型可用性与深度思考能力已由调用方前置校验；路由或检索异常一律降级为
+    不注入知识，不影响主回答。
+    """
+    provider = db.get(ModelProvider, model.provider_id)
+    if provider is None:
+        raise BizError(400, "模型供应商不可用，请联系管理员")
+    # R1：读模型默认参数层，避免 Kimi 这类只接受固定参数（如 temperature=1）
+    # 的模型 100% 上游 400；用户开关只覆盖 enable_thinking。
+    params = general_chat_params_for_model(model)
+    params.enable_thinking = bool(enable_thinking)
+    if params.enable_thinking:
+        params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
+
+    # W3：路由与检索失败不能影响回答，统一吞掉异常按 miss 处理。
+    try:
+        route_result = await general_knowledge_service.route(db, content)
+        hits = await general_knowledge_service.retrieve(db, route_result)
+    except Exception:  # noqa: BLE001
+        logger.warning("通用知识路由异常，按未命中处理", exc_info=True)
+        route_result = general_knowledge_service.RouteResult(None, [], "miss")
+        hits = []
+
+    refs: list[dict] = []
+    knowledge_system: str | None = None
+    if hits:
+        refs = retrieval_service.hits_to_refs(hits)
+        for index, ref in enumerate(refs, start=1):
+            ref["index"] = index
+            doc = db.get(Document, ref["document_id"])
+            ref["filename"] = doc.filename if doc else "未知文档"
+        now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
+        knowledge_system = general_knowledge_service.build_system_prompt(hits, now)
+
+    # 先拿参数再拼上下文：max_tokens 决定输入侧历史预算（小项 3）。
+    messages = _build_general_messages(
+        db, conversation, content, max_tokens=params.max_tokens,
+        knowledge_system=knowledge_system,
+    )
+    payload = build_upstream_payload(
+        model.model_name, messages, params, stream=True,
+        thinking_capable=supports_thinking(model.params, model.model_name),
+    )
+
+    async for frame in _run_stream(
+        db, conversation,
+        base_url=provider.base_url,
+        api_key=decrypt_secret(provider.api_key_encrypted),
+        payload=payload,
+        refs=refs,
+        params=params,
+        user_content=content,
+        route_name=route_result.category.name if route_result.category else None,
+        public_snippet=False,  # 用户看不到内部资料原文
+        show_reasoning=enable_thinking,
+    ):
+        yield frame
+
+
+def _persist_assistant(
+    db: Session,
+    conversation: Conversation,
+    final_text: str,
+    reasoning_parts: list[str],
+    usage: dict | None,
+    refs: list[dict],
+    params,
+) -> str:
+    """只写助手消息与引用，更新活跃时间；返回消息 ID。"""
+    now_dt = datetime.now(UTC).replace(tzinfo=None)
+    assistant_msg = Message(
+        id=new_id(), conversation_id=conversation.id, role="assistant", content=final_text,
+        reasoning_content="".join(reasoning_parts) or None,
+        token_usage=usage, params_snapshot=params.model_dump(),
+        created_at=now_dt,
+    )
+    db.add(assistant_msg)
+    db.flush()
+    for ref in refs:
+        db.add(MessageReference(
+            id=new_id(), message_id=assistant_msg.id,
+            document_id=ref.get("document_id"), chunk_id=ref.get("chunk_id"),
+            page_no=ref.get("page_no"), snippet=ref["snippet"],
+            filename=ref.get("filename", "未知文档"),
+            score=ref.get("score"),  # S2：留存命中得分，便于回溯引用依据
+        ))
+    conversation.last_active_at = now_dt
+    db.commit()
+    return assistant_msg.id

@@ -1,0 +1,62 @@
+{"id":"F01","type":"fact","q":"用户身份字段里有没有 email","kb":"zhiyu开发知识库","doc":"05-部署与运维.md","must_contain":["不含 email","内网无投递通道"],"answerable":true}
+{"id":"F02","type":"fact","q":"Redis 默认监听地址是什么","kb":"zhiyu开发知识库","doc":"05-部署与运维.md","must_contain":["127.0.0.1:6379"],"answerable":true}
+{"id":"F03","type":"fact","q":"达梦数据库的 DBAPI 和方言包分别叫什么","kb":"zhiyu开发知识库","doc":"08-达梦数据库接入.md","must_contain":["dmPython","dmSQLAlchemy"],"answerable":true}
+{"id":"F04","type":"fact","q":"达梦连接串里的主机和端口是多少","kb":"zhiyu开发知识库","doc":"08-达梦数据库接入.md","must_contain":["192.168.1.111:5236"],"answerable":true}
+{"id":"F05","type":"fact","q":"为什么不能 pip install sqlalchemy_dm","kb":"zhiyu开发知识库","doc":"08-达梦数据库接入.md","must_contain":["不从公网 PyPI 安装","找不到包"],"answerable":true}
+{"id":"F06","type":"fact","q":"达梦当前阻塞的原因是什么","kb":"zhiyu开发知识库","doc":"08-达梦数据库接入.md","must_contain":["TCP 不通","创建SOCKET连接失败"],"answerable":true}
+{"id":"F07","type":"fact","q":"达梦有没有 pgvector 扩展，P1 怎么存向量","kb":"zhiyu开发知识库","doc":"09-达梦适配与向量方案.md","must_contain":["无 pgvector","DmBlobVectorStore"],"answerable":true}
+{"id":"F08","type":"fact","q":"P1 为什么选择精确检索而不是 ANN","kb":"zhiyu开发知识库","doc":"10-P1方案.md","must_contain":["10 万 chunk","召回率 100%","没必要用"],"answerable":true}
+{"id":"F09","type":"fact","q":"P1 切块的默认大小和重叠是多少","kb":"zhiyu开发知识库","doc":"10-P1方案.md","must_contain":["chunk_size","500","chunk_overlap","50"],"answerable":true}
+{"id":"F10","type":"fact","q":"扫描件 PDF 是怎么处理的","kb":"zhiyu开发知识库","doc":"10-P1方案.md","must_contain":["扫描件需二期 OCR"],"answerable":true}
+{"id":"F11","type":"fact","q":"access token 和 refresh token 的有效期分别是多少","kb":"zhiyu开发知识库","doc":"04-API接口.md","must_contain":["15 分钟","1 天/30 天"],"answerable":true}
+{"id":"F12","type":"fact","q":"登录失败几次会锁定多久","kb":"zhiyu开发知识库","doc":"04-API接口.md","must_contain":["5 次锁 15 分钟"],"answerable":true}
+{"id":"F13","type":"fact","q":"非管理员访问管理接口返回什么","kb":"zhiyu开发知识库","doc":"04-API接口.md","must_contain":["get_current_admin","403"],"answerable":true}
+{"id":"F14","type":"fact","q":"会话分享功能最后是怎么处理的","kb":"zhiyu开发知识库","doc":"04-API接口.md","must_contain":["彻底不做","404"],"answerable":true}
+{"id":"F15","type":"fact","q":"P3 有没有新增数据库表和迁移","kb":"zhiyu开发知识库","doc":"12-P3方案.md","must_contain":["不建新表","不新增迁移"],"answerable":true}
+{"id":"F16","type":"fact","q":"通用对话的会话查询强制什么条件","kb":"zhiyu开发知识库","doc":"12-P3方案.md","must_contain":["assistant_id IS NULL","404"],"answerable":true}
+{"id":"F17","type":"fact","q":"通用对话增强方案里的路由方式是什么","kb":"zhiyu开发知识库","doc":"13-通用对话增强方案.md","must_contain":["正则","向量兜底"],"answerable":true}
+{"id":"F18","type":"fact","q":"通用对话上下文压缩阈值是多少","kb":"zhiyu开发知识库","doc":"13-通用对话增强方案.md","must_contain":["16k"],"answerable":true}
+{"id":"F19","type":"fact","q":"通用对话知识库的管理员是谁","kb":"zhiyu开发知识库","doc":"13-通用对话增强方案.md","must_contain":["系统管理员","admin"],"answerable":true}
+{"id":"F20","type":"fact","q":"百炼嵌入的维度是多少","kb":"zhiyu开发知识库","doc":"15-百炼嵌入联调记录.md","must_contain":["1024"],"answerable":true}
+{"id":"F21","type":"fact","q":"百炼嵌入单批上限是多少条","kb":"zhiyu开发知识库","doc":"15-百炼嵌入联调记录.md","must_contain":["25","32 条报 400"],"answerable":true}
+{"id":"F22","type":"fact","q":"百炼嵌入单条中文最多能喂多少字","kb":"zhiyu开发知识库","doc":"15-百炼嵌入联调记录.md","must_contain":["32000"],"answerable":true}
+{"id":"F23","type":"fact","q":"百炼联调用的嵌入模型叫什么","kb":"zhiyu开发知识库","doc":"15-百炼嵌入联调记录.md","must_contain":["qwen3.7-text-embedding-flash"],"answerable":true}
+{"id":"F24","type":"fact","q":"删除用户后数据库里的记录还在吗","kb":"zhiyu开发知识库","doc":"删除用户级联测试报告.md","must_contain":["全部 0"],"answerable":true}
+{"id":"F25","type":"fact","q":"删除用户后磁盘文件是否清理","kb":"zhiyu开发知识库","doc":"删除用户级联测试报告.md","must_contain":["磁盘文件残留"],"answerable":true}
+{"id":"F26","type":"fact","q":"删除用户后接口返回什么","kb":"zhiyu开发知识库","doc":"删除用户级联测试报告.md","must_contain":["404"],"answerable":true}
+{"id":"F27","type":"fact","q":"P2 第五轮测试里百炼一次 discover 写入多少条模型","kb":"zhiyu开发知识库","doc":"P2-第五轮测试报告-百炼双模型.md","must_contain":["193 条","396 条"],"answerable":true}
+{"id":"F28","type":"fact","q":"百炼和 Kimi 的首字延迟对比如何","kb":"zhiyu开发知识库","doc":"P2-第五轮测试报告-百炼双模型.md","must_contain":["1.8s","8–12s"],"answerable":true}
+{"id":"F29","type":"fact","q":"Kimi K3.1 Pro 对 temperature 有什么限制","kb":"zhiyu开发知识库","doc":"P2-第五轮测试报告-百炼双模型.md","must_contain":["temperature=1","top_p=0.95"],"answerable":true}
+{"id":"F30","type":"fact","q":"P3 长文本测试里第6轮 prompt_tokens 是多少","kb":"zhiyu开发知识库","doc":"P3-长文本与参数上限测试报告.md","must_contain":["24169"],"answerable":true}
+{"id":"F31","type":"fact","q":"应用 max_tokens 设成多少来测长文本","kb":"zhiyu开发知识库","doc":"P3-长文本与参数上限测试报告.md","must_contain":["32768"],"answerable":true}
+{"id":"F32","type":"fact","q":"P3 长文本测试里长输出首字延迟为什么高","kb":"zhiyu开发知识库","doc":"P3-长文本与参数上限测试报告.md","must_contain":["16.8s","reasoning"],"answerable":true}
+{"id":"F33","type":"fact","q":"最大 token 超限的 toast 文案是什么","kb":"zhiyu开发知识库","doc":"P3-复测报告-LT01-04.md","must_contain":["最大 token 不能超过 32768"],"answerable":true}
+{"id":"F34","type":"fact","q":"start-local.ps1 不跑迁移会导致什么问题","kb":"zhiyu开发知识库","doc":"P3-复测报告-R1-S2.md","must_contain":["500","alembic upgrade head"],"answerable":true}
+{"id":"F35","type":"fact","q":"会话隔离修好后工作室会话删除应用会怎样","kb":"zhiyu开发知识库","doc":"14-S2R1-测试要点.md","must_contain":["200","404"],"answerable":true}
+{"id":"N01","type":"number","q":"最终验收报告里 pytest 通过多少项","kb":"zhiyu开发知识库","doc":"最终验收报告-2026-12-09.md","must_contain":["217 passed"],"answerable":true}
+{"id":"N02","type":"number","q":"最终验收 P1 冒烟通过率是多少","kb":"zhiyu开发知识库","doc":"最终验收报告-2026-12-09.md","must_contain":["57/57"],"answerable":true}
+{"id":"N03","type":"number","q":"最终验收 P2 冒烟通过率是多少","kb":"zhiyu开发知识库","doc":"最终验收报告-2026-12-09.md","must_contain":["50/50"],"answerable":true}
+{"id":"N04","type":"number","q":"最终验收 P3 冒烟通过率是多少","kb":"zhiyu开发知识库","doc":"最终验收报告-2026-12-09.md","must_contain":["45/45"],"answerable":true}
+{"id":"N05","type":"number","q":"P0 复核报告里 13 项声明复现了几项","kb":"zhiyu开发知识库","doc":"P0-验收复核报告-2026-11-29.md","must_contain":["12 项全部通过","1 项"],"answerable":true}
+{"id":"N06","type":"number","q":"P1 复测里维度不匹配的错误期望多少维实际多少维","kb":"zhiyu开发知识库","doc":"P1-复测报告-2026-12-01.md","must_contain":["期望 1024","实际 8"],"answerable":true}
+{"id":"N07","type":"number","q":"混合检索复测里 40 条编号查询 dense 正确几条","kb":"zhiyu开发知识库","doc":"混合检索复测报告-向量与关键字-2026-12-11.md","must_contain":["39/40","40/40"],"answerable":true}
+{"id":"N08","type":"number","q":"混合检索复测用的近似 SKU 有多少条","kb":"zhiyu开发知识库","doc":"混合检索复测报告-向量与关键字-2026-12-11.md","must_contain":["200 条"],"answerable":true}
+{"id":"N09","type":"number","q":"SKU-2024-017 单价 dense top1 认成了哪个编号","kb":"zhiyu开发知识库","doc":"混合检索复测报告-向量与关键字-2026-12-11.md","must_contain":["SKU-2024-174"],"answerable":true}
+{"id":"N10","type":"number","q":"结构化切片验收里 3 篇 30 节的文档切出了多少片","kb":"zhiyu开发知识库","doc":"结构化切片与R1R3R4验收报告-2026-12-10.md","must_contain":["93"],"answerable":true}
+{"id":"N11","type":"number","q":"结构化切片验收里二类城市的住宿上限和餐补是多少","kb":"zhiyu开发知识库","doc":"结构化切片与R1R3R4验收报告-2026-12-10.md","must_contain":["type=table","二类城市"],"answerable":true}
+{"id":"N12","type":"number","q":"结构化切片验收里定位率从多少提到多少","kb":"zhiyu开发知识库","doc":"结构化切片与R1R3R4验收报告-2026-12-10.md","must_contain":["0.857","1.0"],"answerable":true}
+{"id":"N13","type":"number","q":"RAG 验收报告里长文档集切片级 recall@4 是多少","kb":"zhiyu开发知识库","doc":"RAG真实嵌入验收报告-2026-12-10.md","must_contain":["0.857"],"answerable":true}
+{"id":"N14","type":"number","q":"六维质量对比说明里基线综合分是多少","kb":"zhiyu开发知识库","doc":"六维质量对比说明-2026-12-03.md","must_contain":["4.0/5","4.5/5"],"answerable":true}
+{"id":"N15","type":"number","q":"P1 复测重构后 fallback 模式冒烟多少项","kb":"zhiyu开发知识库","doc":"P1-复测报告-2026-12-03-重构后.md","must_contain":["57/57"],"answerable":true}
+{"id":"M01","type":"multi","q":"那默认开着吗","history":["混合检索到底有没有用啊","编号识别从 39/40 提高到 40/40"],"kb":"zhiyu开发知识库","doc":"混合检索复测报告-向量与关键字-2026-12-11.md","must_contain":["默认关闭"],"answerable":true}
+{"id":"M02","type":"multi","q":"那切回国内模型要重新标定吗","history":["百炼嵌入的分数能直接用吗","百炼阈值不能套本地模型"],"kb":"zhiyu开发知识库","doc":"15-百炼嵌入联调记录.md","must_contain":["重新标定","本地"],"answerable":true}
+{"id":"M03","type":"multi","q":"那评测为什么不可信呢","history":["RAG 评测 recall 是 1.0","这个数字好吗"],"kb":"zhiyu开发知识库","doc":"RAG真实嵌入验收报告-2026-12-10.md","must_contain":["文档级","饱和值"],"answerable":true}
+{"id":"M04","type":"multi","q":"那个字段最后加了吗","history":["会话表要加个 kind 字段区分工作室和通用","之前会话都混在一起"],"kb":"zhiyu开发知识库","doc":"P3-复测报告-R1-S2.md","must_contain":["kind","general","studio"],"answerable":true}
+{"id":"M05","type":"multi","q":"达梦最后接上了吗","history":["数据库要从 PostgreSQL 换成达梦","国产化要求"],"kb":"zhiyu开发知识库","doc":"09-达梦适配与向量方案.md","must_contain":["未执行","100% 丢包"],"answerable":true}
+{"id":"M06","type":"multi","q":"那大小是多少呢","history":["向量用 float32 存 BLOB","精确检索"],"kb":"zhiyu开发知识库","doc":"10-P1方案.md","must_contain":["4KB","400MB"],"answerable":true}
+{"id":"U01","type":"unanswerable","q":"竞业限制补偿标准是什么","kb":"zhiyu开发知识库","answerable":false}
+{"id":"U02","type":"unanswerable","q":"员工年假天数怎么算","kb":"zhiyu开发知识库","answerable":false}
+{"id":"U03","type":"unanswerable","q":"海外分部驻场补贴标准是多少","kb":"zhiyu开发知识库","answerable":false}
+{"id":"U04","type":"unanswerable","q":"员工试用期内辞职提前几天","kb":"zhiyu开发知识库","answerable":false}
+{"id":"U05","type":"unanswerable","q":"客服热线电话是多少","kb":"zhiyu开发知识库","answerable":false}
+{"id":"U06","type":"unanswerable","q":"项目奖金什么时候发放","kb":"zhiyu开发知识库","answerable":false}
