@@ -84,12 +84,21 @@ function splitTableRow(line: string): string[] {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|")) row = row.slice(0, -1);
-  return row.split("|").map((cell) => cell.trim());
+  const cells = row.split("|").map((cell) => cell.trim());
+  // 容忍模型在行尾多写一个 |（|a|b||）或行首多写 |。
+  while (cells.length > 0 && cells[0] === "") cells.shift();
+  while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
+  return cells;
+}
+
+/** 兼容标准 GFM 分隔行，以及模型常见的 :--: / 空格 / 全角横线写法。 */
+function isSeparatorCell(cell: string): boolean {
+  return /^:?\s*[-–—−]{2,}\s*:?$/.test(cell.trim());
 }
 
 function isTableSeparator(line: string): boolean {
   const cells = splitTableRow(line);
-  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+  return cells.length > 0 && cells.every(isSeparatorCell);
 }
 
 function tableAlign(cell: string): "left" | "center" | "right" | undefined {
@@ -101,9 +110,50 @@ function tableAlign(cell: string): "left" | "center" | "right" | undefined {
   return undefined;
 }
 
+function renderTable(
+  headers: string[],
+  aligns: ("left" | "center" | "right" | undefined)[],
+  rows: string[][],
+  key: string,
+): ReactNode {
+  return (
+    <div className="md-table-wrap" key={key}>
+      <table className="md-table">
+        <thead>
+          <tr>
+            {headers.map((cell, index) => (
+              <th key={index} style={{ textAlign: aligns[index] }}>{renderInline(cell)}</th>
+            ))}
+          </tr>
+        </thead>
+        {rows.length > 0 && (
+          <tbody>
+            {rows.map((row, rowIndex) => (
+              <tr key={rowIndex}>
+                {headers.map((_, cellIndex) => (
+                  <td key={cellIndex} style={{ textAlign: aligns[cellIndex] }}>
+                    {renderInline(row[cellIndex] ?? "")}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        )}
+      </table>
+    </div>
+  );
+}
+
+/** 无分隔行时，用连续的 | 行推断一个表格（至少 2 列、2 行）。 */
+function looksLikePipeRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("|") && trimmed.endsWith("|") && splitTableRow(line).length >= 2;
+}
+
 export function MarkdownText({ text }: { text: string }) {
   if (!text) return null;
-  const lines = text.split("\n");
+  // 模型有时会返回 \r\n 或单独的 \r；统一换行，避免整张表拼成一行。
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let paragraph: string[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
@@ -146,50 +196,56 @@ export function MarkdownText({ text }: { text: string }) {
       continue;
     }
 
-    // GFM 表格：表头行 + 分隔行 + 数据行；流式中途只有部分行也能先渲染已有部分。
-    if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
-      flushParagraph(); flushList();
-      const headers = splitTableRow(line);
-      const aligns = splitTableRow(lines[i + 1]).map(tableAlign);
-      const rows: string[][] = [];
-      let j = i + 2;
-      while (j < lines.length) {
-        const rowLine = lines[j];
-        const rowTrimmed = rowLine.trim();
-        if (!rowTrimmed) break;
-        if (!rowLine.includes("|")) break;
-        if (/^#{1,4}\s+/.test(rowTrimmed) || /^```/.test(rowTrimmed)) break;
-        rows.push(splitTableRow(rowLine));
-        j++;
+    // GFM 表格：表头行 + 分隔行 + 数据行。
+    // 分隔行前允许有模型偶尔插入的空行；也兼容分隔行单元格格式不标准。
+    if (line.includes("|")) {
+      let separatorIndex = i + 1;
+      while (separatorIndex < lines.length && lines[separatorIndex].trim() === "") {
+        separatorIndex++;
       }
-      blocks.push(
-        <div className="md-table-wrap" key={`table-${blocks.length}`}>
-          <table className="md-table">
-            <thead>
-              <tr>
-                {headers.map((cell, index) => (
-                  <th key={index} style={{ textAlign: aligns[index] }}>{renderInline(cell)}</th>
-                ))}
-              </tr>
-            </thead>
-            {rows.length > 0 && (
-              <tbody>
-                {rows.map((row, rowIndex) => (
-                  <tr key={rowIndex}>
-                    {headers.map((_, cellIndex) => (
-                      <td key={cellIndex} style={{ textAlign: aligns[cellIndex] }}>
-                        {renderInline(row[cellIndex] ?? "")}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </table>
-        </div>,
-      );
-      i = j - 1;
-      continue;
+      if (separatorIndex < lines.length && isTableSeparator(lines[separatorIndex])) {
+        flushParagraph(); flushList();
+        const headers = splitTableRow(line);
+        const aligns = splitTableRow(lines[separatorIndex]).map(tableAlign);
+        const rows: string[][] = [];
+        let j = separatorIndex + 1;
+        while (j < lines.length) {
+          const rowLine = lines[j];
+          const rowTrimmed = rowLine.trim();
+          if (!rowTrimmed) break;
+          if (!rowLine.includes("|")) break;
+          if (/^#{1,4}\s+/.test(rowTrimmed) || /^```/.test(rowTrimmed)) break;
+          rows.push(splitTableRow(rowLine));
+          j++;
+        }
+        blocks.push(renderTable(headers, aligns, rows, `table-${blocks.length}`));
+        i = j - 1;
+        continue;
+      }
+
+      // 模型漏掉分隔行时的兜底：连续的 | 行且列数一致，也按表头+数据行渲染。
+      if (looksLikePipeRow(line)) {
+        const headers = splitTableRow(line);
+        const rows: string[][] = [];
+        let j = i + 1;
+        while (j < lines.length) {
+          const rowTrimmed = lines[j].trim();
+          if (!rowTrimmed) break;
+          if (!looksLikePipeRow(lines[j])) break;
+          if (isTableSeparator(lines[j])) { j++; continue; }
+          const cells = splitTableRow(lines[j]);
+          if (cells.length !== headers.length) break;
+          rows.push(cells);
+          j++;
+        }
+        if (rows.length > 0) {
+          flushParagraph(); flushList();
+          const aligns = headers.map(() => undefined);
+          blocks.push(renderTable(headers, aligns, rows, `table-${blocks.length}`));
+          i = j - 1;
+          continue;
+        }
+      }
     }
 
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
