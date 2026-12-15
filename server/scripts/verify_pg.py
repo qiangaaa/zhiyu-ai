@@ -23,7 +23,7 @@ EXPECTED_TABLES = {
     "task_records", "general_kb_categories", "registration_invites", "app_settings",
     "assistants", "assistant_kb_bindings", "conversations", "messages",
     "conversation_summaries", "message_references", "system_notices",
-    "friend_requests", "friendships", "user_blocks",
+    "friend_requests", "friendships", "user_blocks", "conversation_groups",
 }
 results: list[tuple[str, bool, str]] = []
 
@@ -47,7 +47,10 @@ def main() -> int:
         check("会话时区为 UTC", str(tz).upper() == "UTC", f"timezone={tz}")
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
-        check("迁移版本 0013_collab_user_blocks", ver == "0013_collab_user_blocks", f"version={ver}")
+        check(
+            "迁移版本 0014_general_session_workspace",
+            ver == "0014_general_session_workspace", f"version={ver}",
+        )
 
         tables = set(inspect(conn).get_table_names())
         missing = EXPECTED_TABLES - tables
@@ -62,6 +65,37 @@ def main() -> int:
         gk_cols = {c["name"]: c for c in inspect(conn).get_columns("general_kb_categories")}
         check("enabled 为 BOOLEAN", "BOOLEAN" in str(gk_cols.get("enabled", {}).get("type")).upper(),
               str(gk_cols.get("enabled", {}).get("type")))
+        insp = inspect(conn)
+        cg_cols = {c["name"] for c in insp.get_columns("conversation_groups")}
+        check(
+            "conversation_groups 列齐全",
+            {"id", "user_id", "name", "sort_order", "created_at", "updated_at"} <= cg_cols,
+            f"missing={sorted({'id', 'user_id', 'name', 'sort_order', 'created_at', 'updated_at'} - cg_cols) or '无'}",
+        )
+        cg_uniques = {
+            tuple(item["column_names"])
+            for item in insp.get_unique_constraints("conversation_groups")
+        }
+        check("conversation_groups 用户内名称唯一", ("user_id", "name") in cg_uniques,
+              str(sorted(cg_uniques)))
+        conv_cols = {c["name"] for c in insp.get_columns("conversations")}
+        check("conversations 含 pinned_at/group_id",
+              {"pinned_at", "group_id"} <= conv_cols,
+              f"missing={sorted({'pinned_at', 'group_id'} - conv_cols) or '无'}")
+        group_fks = [
+            fk for fk in insp.get_foreign_keys("conversations")
+            if fk["constrained_columns"] == ["group_id"]
+        ]
+        check("group_id 外键 ON DELETE SET NULL",
+              bool(group_fks) and group_fks[0]["options"].get("ondelete") == "SET NULL",
+              str(group_fks[0]["options"] if group_fks else "无"))
+        us_cols = {c["name"]: c for c in insp.get_columns("user_settings")}
+        landing_default = str(us_cols.get("default_landing_page", {}).get("default", ""))
+        check("default_landing_page 默认 chat", "chat" in landing_default.lower(), landing_default)
+        portal_count = conn.execute(text(
+            "select count(*) from user_settings where default_landing_page = 'portal'"
+        )).scalar()
+        check("存量 portal 已迁移为 chat", portal_count == 0, f"portal={portal_count}")
 
     # 事务内写后回滚：验证写权限、UUID/时间戳/文本 JSON 列
     conn = engine.connect()
@@ -82,13 +116,18 @@ def main() -> int:
         check("created_at 为 UTC 语义（±5 分钟）", delta < 300, f"delta={delta:.0f}s")
 
         conn.execute(text(
-            "insert into user_settings (user_id, theme, language, default_landing_page, "
-            "notification_config, created_at, updated_at) "
-            "values (:id, 'system', 'zh-CN', 'portal', :cfg, current_timestamp, current_timestamp)"
+            "insert into user_settings (user_id, theme, language, notification_config, "
+            "created_at, updated_at) values (:id, 'system', 'zh-CN', :cfg, "
+            "current_timestamp, current_timestamp)"
         ), {"id": user_id, "cfg": '{"notify": true, "types": ["system"]}'})
-        cfg = conn.execute(text(
-            "select notification_config from user_settings where user_id = :id"
-        ), {"id": user_id}).scalar()
+        row_settings = conn.execute(text(
+            "select default_landing_page, notification_config from user_settings "
+            "where user_id = :id"
+        ), {"id": user_id}).mappings().one()
+        check("新用户默认落地页为 chat",
+              row_settings["default_landing_page"] == "chat",
+              str(row_settings["default_landing_page"]))
+        cfg = row_settings["notification_config"]
         check("TEXT 存 JSON 往返", '"notify": true' in (cfg or ""), str(cfg)[:40])
     finally:
         trans.rollback()

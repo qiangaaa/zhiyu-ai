@@ -1,7 +1,8 @@
 """P2 应用与会话的请求/响应 Schema。"""
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.model_params import ModelParams
 
@@ -121,13 +122,82 @@ class SessionOut(BaseModel):
     summary_version: int
     message_count: int = 0
     last_active_at: datetime
+    pinned_at: datetime | None = None
+    group_id: str | None = None
     created_at: datetime
 
 
 class SessionPatch(BaseModel):
-    """会话改名。"""
+    """会话修改：title / pinned / group_id 至少传一个；兼容旧版只传 title。
 
-    title: str = Field(min_length=1, max_length=100)
+    group_id 显式传 null 表示移回未分组；工作室会话只支持 title，由端点拦截。
+    """
+
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    pinned: bool | None = None
+    group_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str | None) -> str | None:
+        """标题去除首尾空白后不能为空，与旧版改名口径一致。"""
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("会话标题不能只包含空格")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_patch(self):
+        """至少提供一个可修改字段；显式传 null 的 title/pinned 直接拒绝。"""
+        if not self.model_fields_set:
+            raise ValueError("至少需要提供一个可修改字段（title/pinned/group_id）")
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("会话标题不能为空")
+        if "pinned" in self.model_fields_set and self.pinned is None:
+            raise ValueError("pinned 不能为空")
+        return self
+
+
+class ConversationGroupCreate(BaseModel):
+    """创建通用会话分组请求；名称去除首尾空白后 1–40 字。"""
+
+    name: str = Field(min_length=1, max_length=40)
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, v: str) -> str:
+        """分组名不能只有空白。"""
+        v = v.strip()
+        if not v:
+            raise ValueError("分组名称不能只包含空格")
+        return v
+
+
+class ConversationGroupOut(BaseModel):
+    """分组视图；session_count 为该分组下当前用户的通用会话数。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    sort_order: int
+    session_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class SessionBatchRequest(BaseModel):
+    """通用会话批量操作请求。
+
+    ids 至少 1 条、最多 100 条；action=move 时必须显式提供 group_id
+    （传 null 表示移到未分组）。ids 中的会话必须全部属于当前用户的通用会话。
+    """
+
+    ids: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["delete", "move", "pin", "unpin"]
+    group_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class MessageOut(BaseModel):

@@ -2,13 +2,18 @@
 
 与工作室会话严格隔离——所有查询强制 kind='general'（S2），
 拿工作室 session_id 调本模块一律 404，防止串话。
+
+会话工作区（置顶/分组/批量/续写）同样只作用于当前用户的 general 会话；
+所有新端点先校验归属与 kind，审计只记 ID/动作，不落消息正文。
 """
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.request_ip import client_ip
@@ -16,9 +21,16 @@ from app.core.cache import get_redis
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.responses import BizError, ok
-from app.models import Conversation, Message, MessageReference, User
+from app.models import Conversation, ConversationGroup, Message, MessageReference, User
 from app.models.base import new_id
-from app.schemas.assistant import MessageOut, SessionCreate, SessionPatch
+from app.schemas.assistant import (
+    ConversationGroupCreate,
+    ConversationGroupOut,
+    MessageOut,
+    SessionBatchRequest,
+    SessionCreate,
+    SessionPatch,
+)
 from app.schemas.general import GeneralChatRequest
 from app.services import chat_service, compact_service, conversation_service, sse
 from app.services.audit_service import record as audit_record
@@ -29,6 +41,18 @@ logger = logging.getLogger("zhiyu.general")
 
 # 空闲补压缩最多等待 10 秒，超时直接跳过，不阻塞首字。
 IDLE_COMPACT_TIMEOUT = 10
+
+# 续写（fork）标题后缀与统一 100 字标题上限。
+FORK_TITLE_SUFFIX = "（续）"
+MAX_TITLE_LENGTH = 100
+
+# 批量动作与审计动作一一对应，避免散落的魔法字符串。
+BATCH_AUDIT_ACTIONS = {
+    "delete": "general.session.batch_delete",
+    "move": "general.session.batch_move",
+    "pin": "general.session.batch_pin",
+    "unpin": "general.session.batch_unpin",
+}
 
 
 def _client_ip(request: Request) -> str:
@@ -46,6 +70,36 @@ def _get_general_session(db: Session, session_id: str, user: User) -> Conversati
 def _session_out(db: Session, conversation: Conversation) -> dict:
     """构造会话视图（F3：共用实现）。"""
     return conversation_service.session_out(db, conversation)
+
+
+def _now_utc_naive() -> datetime:
+    """返回与库内一致的 UTC-naive 当前时间（置顶与 fork 共用）。"""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _get_owned_group(db: Session, group_id: str, user: User) -> ConversationGroup:
+    """按 ID 取分组并校验归属；不存在或属于他人一律 404，不暴露他人分组。"""
+    group = db.get(ConversationGroup, group_id)
+    if group is None or group.user_id != user.id:
+        raise BizError(404, "分组不存在")
+    return group
+
+
+def _fork_title(source_title: str) -> str:
+    """生成续写标题「原标题（续）」；标题超过 100 字时截断原标题保留后缀。"""
+    base = (source_title or "").strip() or "新对话"
+    keep = MAX_TITLE_LENGTH - len(FORK_TITLE_SUFFIX)
+    return f"{base[:keep]}{FORK_TITLE_SUFFIX}"
+
+
+def _session_order() -> tuple:
+    """通用会话列表排序：置顶在前（pinned_at 倒序），其余按最近活跃倒序。
+
+    用 CASE 表达式表达「pinned_at IS NULL」，避免依赖各数据库对布尔值
+    排序的差异（SQLite/PG/达梦对 NULL 与布尔排序行为不同）。
+    """
+    pinned_rank = case((Conversation.pinned_at.is_(None), 1), else_=0)
+    return (pinned_rank, Conversation.pinned_at.desc(), Conversation.last_active_at.desc())
 
 
 @router.post("/sessions")
@@ -72,14 +126,153 @@ def create_session(
 
 @router.get("/sessions")
 def list_sessions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """我的通用会话列表，按最近活跃倒序。"""
+    """我的通用会话列表：置顶在前（pinned_at 倒序），其余按最近活跃倒序。"""
     rows = db.execute(
         select(Conversation).where(
             Conversation.user_id == user.id,
             Conversation.kind == "general",
-        ).order_by(Conversation.last_active_at.desc())
+        ).order_by(*_session_order())
     ).scalars().all()
     return ok([_session_out(db, row) for row in rows])
+
+
+@router.get("/groups")
+def list_groups(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """当前用户的分组列表（含 session_count），按 sort_order、创建时间升序。"""
+    session_count = (
+        select(func.count(Conversation.id))
+        .where(
+            Conversation.group_id == ConversationGroup.id,
+            Conversation.user_id == user.id,
+            Conversation.kind == "general",
+        )
+        .correlate(ConversationGroup)
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        select(ConversationGroup, session_count.label("session_count"))
+        .where(ConversationGroup.user_id == user.id)
+        .order_by(ConversationGroup.sort_order.asc(), ConversationGroup.created_at.asc())
+    ).all()
+    result = []
+    for group, count in rows:
+        data = ConversationGroupOut.model_validate(group).model_dump(mode="json")
+        # session_count 不在 ORM 列上，由聚合子查询回填。
+        data["session_count"] = int(count or 0)
+        result.append(data)
+    return ok(result)
+
+
+@router.post("/groups")
+def create_group(
+    payload: ConversationGroupCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """创建当前用户的分组；同用户重名返回 409，审计 general.group.create。"""
+    name = payload.name
+    duplicate = db.execute(
+        select(ConversationGroup.id).where(
+            ConversationGroup.user_id == user.id,
+            ConversationGroup.name == name,
+        )
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        raise BizError(409, "分组名称已存在")
+    group = ConversationGroup(id=new_id(), user_id=user.id, name=name)
+    db.add(group)
+    audit_record(
+        db, actor=user, action="general.group.create", target_type="conversation_group",
+        target_id=group.id, detail={"name": name}, ip=_client_ip(request),
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # 并发创建同名分组时由 (user_id, name) 唯一约束兜底。
+        db.rollback()
+        raise BizError(409, "分组名称已存在") from exc
+    db.refresh(group)
+    return ok(ConversationGroupOut.model_validate(group).model_dump(mode="json"))
+
+
+@router.post("/sessions/batch")
+def batch_sessions(
+    payload: SessionBatchRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """批量删除/移动/置顶/取消置顶通用会话。
+
+    先整体校验全部会话均为当前用户的 general 会话（任一不满足则整批 404，
+    不做部分执行），再在同一事务内执行并写一条批量审计。返回实际发生变更的
+    id 列表与数量（置顶/移动幂等，无变化时 affected=0 且不写审计）。
+    """
+    action = payload.action
+    if action == "move" and "group_id" not in payload.model_fields_set:
+        raise BizError(400, "移动分组需要指定 group_id（移到未分组请传 null）")
+
+    # 去重并保留请求顺序，避免重复 ID 造成重复计数与审计。
+    ids = list(dict.fromkeys(payload.ids))
+    rows = db.execute(
+        select(Conversation).where(
+            Conversation.id.in_(ids),
+            Conversation.user_id == user.id,
+            Conversation.kind == "general",
+        )
+    ).scalars().all()
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(ids):
+        raise BizError(404, "会话不存在或无权操作")
+    ordered = [by_id[session_id] for session_id in ids]
+    audit_action = BATCH_AUDIT_ACTIONS[action]
+
+    if action == "delete":
+        for conversation in ordered:
+            conversation_service.delete_session(db, conversation)
+        audit_record(
+            db, actor=user, action=audit_action, target_type="session",
+            detail={"ids": ids}, ip=_client_ip(request),
+        )
+        db.commit()
+        return ok({
+            "action": action, "deleted": len(ids), "affected": len(ids), "ids": ids,
+        })
+
+    if action == "move":
+        group_id = payload.group_id
+        if group_id is not None:
+            _get_owned_group(db, group_id, user)
+        changed = [row for row in ordered if row.group_id != group_id]
+        for conversation in changed:
+            conversation.group_id = group_id
+        affected_ids = [conversation.id for conversation in changed]
+        detail = {"ids": affected_ids, "group_id": group_id}
+    elif action == "pin":
+        now = _now_utc_naive()
+        changed = [row for row in ordered if row.pinned_at is None]
+        for conversation in changed:
+            conversation.pinned_at = now
+        affected_ids = [conversation.id for conversation in changed]
+        detail = {"ids": affected_ids}
+    else:  # unpin
+        changed = [row for row in ordered if row.pinned_at is not None]
+        for conversation in changed:
+            conversation.pinned_at = None
+        affected_ids = [conversation.id for conversation in changed]
+        detail = {"ids": affected_ids}
+
+    if changed:
+        audit_record(
+            db, actor=user, action=audit_action, target_type="session",
+            detail=detail, ip=_client_ip(request),
+        )
+        db.commit()
+    return ok({
+        "action": action, "updated": len(changed), "affected": len(changed),
+        "ids": affected_ids,
+    })
 
 
 @router.get("/sessions/{session_id}/messages")
@@ -139,14 +332,51 @@ def update_session(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """通用会话改名。"""
+    """修改通用会话：title / pinned / group_id 任意组合，按实际变更写审计。"""
     conversation = _get_general_session(db, session_id, user)
-    conversation.title = payload.title.strip()[:100]
-    audit_record(
-        db, actor=user, action="general.session.rename", target_type="session",
-        target_id=session_id, detail={"title": conversation.title}, ip=_client_ip(request),
-    )
-    db.commit()
+    fields = payload.model_fields_set
+    # 先校验分组归属，避免非法分组下先写出其它审计或内存改动。
+    if "group_id" in fields and payload.group_id is not None:
+        _get_owned_group(db, payload.group_id, user)
+
+    changed = False
+    if "title" in fields and payload.title is not None:
+        title = payload.title.strip()
+        if conversation.title != title:
+            conversation.title = title
+            audit_record(
+                db, actor=user, action="general.session.rename", target_type="session",
+                target_id=session_id, detail={"title": title}, ip=_client_ip(request),
+            )
+            changed = True
+
+    if "pinned" in fields and payload.pinned is not None:
+        if payload.pinned and conversation.pinned_at is None:
+            conversation.pinned_at = _now_utc_naive()
+            audit_record(
+                db, actor=user, action="general.session.pin", target_type="session",
+                target_id=session_id, ip=_client_ip(request),
+            )
+            changed = True
+        elif not payload.pinned and conversation.pinned_at is not None:
+            conversation.pinned_at = None
+            audit_record(
+                db, actor=user, action="general.session.unpin", target_type="session",
+                target_id=session_id, ip=_client_ip(request),
+            )
+            changed = True
+
+    if "group_id" in fields and conversation.group_id != payload.group_id:
+        conversation.group_id = payload.group_id
+        audit_record(
+            db, actor=user, action="general.session.move_group", target_type="session",
+            target_id=session_id, detail={"group_id": payload.group_id},
+            ip=_client_ip(request),
+        )
+        changed = True
+
+    if changed:
+        db.commit()
     return ok(_session_out(db, conversation))
 
 
@@ -166,6 +396,106 @@ def delete_session(
     conversation_service.delete_session(db, conversation)
     db.commit()
     return ok(None)
+
+
+@router.post("/sessions/{session_id}/fork")
+def fork_session(
+    session_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """在新对话中继续：复制当前会话全部消息与引用到新会话，原会话不变。
+
+    新会话沿用原标题（加“（续）”、超 100 字截断）、原 assistant_id 与分组，
+    不置顶；summary 清空且 summary_version=0；空会话返回 400。仅允许
+    fork 当前用户自己的 general 会话。
+    """
+    source = _get_general_session(db, session_id, user)
+    messages = db.execute(
+        select(Message)
+        .where(Message.conversation_id == source.id)
+        .order_by(Message.created_at.asc(), Message.id.asc())
+    ).scalars().all()
+    if not messages:
+        raise BizError(400, "当前会话还没有消息")
+
+    # 一次查询取回全部引用，按“消息顺序 + 引用原顺序”分组，避免大 IN 查询。
+    refs = db.execute(
+        select(MessageReference)
+        .join(Message, MessageReference.message_id == Message.id)
+        .where(Message.conversation_id == source.id)
+        .order_by(
+            Message.created_at.asc(),
+            Message.id.asc(),
+            MessageReference.created_at.asc(),
+            MessageReference.id.asc(),
+        )
+    ).scalars().all()
+    refs_by_message: dict[str, list[MessageReference]] = {}
+    for ref in refs:
+        refs_by_message.setdefault(ref.message_id, []).append(ref)
+
+    now = _now_utc_naive()
+    new_conversation = Conversation(
+        id=new_id(),
+        user_id=user.id,
+        assistant_id=source.assistant_id,
+        kind=conversation_service.KIND_GENERAL,
+        title=_fork_title(source.title),
+        summary=None,
+        summary_up_to=None,
+        summary_version=0,
+        group_id=source.group_id,
+        pinned_at=None,
+        last_active_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(new_conversation)
+    db.flush()
+
+    # 复制时间戳按原顺序重排为互不相同的秒级时间：避免同一秒内排序不稳定
+    # （达梦/秒级精度下按 ID 排序会打乱消息与引用顺序），且均不晚于当前时间。
+    cursor = now - timedelta(seconds=len(messages) + len(refs) + 1)
+    for message in messages:
+        cursor += timedelta(seconds=1)
+        copied_message = Message(
+            id=new_id(),
+            conversation_id=new_conversation.id,
+            role=message.role,
+            content=message.content,
+            reasoning_content=message.reasoning_content,
+            token_usage=message.token_usage,
+            is_debug=message.is_debug,
+            is_compacted=message.is_compacted,
+            params_snapshot=message.params_snapshot,
+            tool_calls=message.tool_calls,
+            created_at=cursor,
+        )
+        db.add(copied_message)
+        for ref in refs_by_message.get(message.id, []):
+            cursor += timedelta(seconds=1)
+            db.add(MessageReference(
+                id=new_id(),
+                message_id=copied_message.id,
+                document_id=ref.document_id,
+                chunk_id=ref.chunk_id,
+                page_no=ref.page_no,
+                snippet=ref.snippet,
+                filename=ref.filename,
+                score=ref.score,
+                created_at=cursor,
+            ))
+
+    audit_record(
+        db, actor=user, action="general.session.fork", target_type="session",
+        target_id=new_conversation.id,
+        detail={"source_id": source.id, "message_count": len(messages)},
+        ip=_client_ip(request),
+    )
+    db.commit()
+    return ok(_session_out(db, new_conversation))
 
 
 @router.post("/sessions/{session_id}/chat")

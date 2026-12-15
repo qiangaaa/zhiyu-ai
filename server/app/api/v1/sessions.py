@@ -143,7 +143,15 @@ def update_session(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """会话改名。"""
+    """会话改名；工作室会话只支持 title，置顶/分组字段明确拒绝。
+
+    SessionPatch 为通用对话扩展了 pinned/group_id；工作室端保持旧契约，
+    收到这些字段返回 400 而不是静默忽略，避免调用方误以为已生效。
+    """
+    if payload.pinned is not None or "group_id" in payload.model_fields_set:
+        raise BizError(400, "工作室会话仅支持修改标题")
+    if payload.title is None:
+        raise BizError(400, "缺少会话标题")
     conversation = _get_session(db, session_id, user)
     conversation.title = payload.title.strip()[:100]
     audit_record(

@@ -1,7 +1,17 @@
-"""P2 ORM：应用、会话、消息、摘要与引用六张表。"""
+"""P2 ORM：应用、会话与分组、消息、摘要与引用七张表。"""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -37,6 +47,19 @@ class AssistantKbBinding(Base):
     )
 
 
+class ConversationGroup(IdMixin, TimestampMixin, Base):
+    """通用会话分组：用户私有，同一用户下名称唯一，供侧栏归类会话。"""
+
+    __tablename__ = "conversation_groups"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_conversation_groups_user_name"),
+    )
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
 class Conversation(IdMixin, TimestampMixin, Base):
     """会话容器；session_id 就是本表 id，summary 为当前生效摘要。"""
 
@@ -57,6 +80,11 @@ class Conversation(IdMixin, TimestampMixin, Base):
     summary_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_active_at: Mapped[datetime] = mapped_column(
         DateTime(), server_default=func.now(), index=True
+    )
+    # 通用对话工作区：置顶时间与所属分组；工作室会话恒为空。
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(), index=True)
+    group_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversation_groups.id", ondelete="SET NULL"), index=True
     )
 
 

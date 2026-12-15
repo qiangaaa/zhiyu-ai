@@ -25,6 +25,7 @@ EXPECTED_TABLES = {
     "assistants",
     "assistant_kb_bindings",
     "conversations",
+    "conversation_groups",
     "messages",
     "conversation_summaries",
     "message_references",

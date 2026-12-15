@@ -37,14 +37,15 @@ class SettingsOut(BaseModel):
 
     theme: Literal["light", "dark", "system"]
     language: str
-    default_landing_page: Literal["portal", "studio", "chat", "admin"]
+    # portal 已下线：存量值由 0014 迁移为 chat，旧值不再允许反序列化或写入。
+    default_landing_page: Literal["studio", "chat", "admin"]
     notification_config: dict
 
 
 class SettingsPatch(BaseModel):
     theme: Literal["light", "dark", "system"] | None = None
     language: Literal["zh-CN", "en-US"] | None = None
-    default_landing_page: Literal["portal", "studio", "chat", "admin"] | None = None
+    default_landing_page: Literal["studio", "chat", "admin"] | None = None
     # P3 W2：开放通知配置写入，服务端按类型白名单过滤（见 notification_service.sanitize_config）。
     notification_config: dict | None = None
 

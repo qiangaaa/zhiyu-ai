@@ -2,6 +2,7 @@ from app.models.assistant import (
     Assistant,
     AssistantKbBinding,
     Conversation,
+    ConversationGroup,
     ConversationSummary,
     Message,
     MessageReference,
@@ -23,6 +24,6 @@ __all__ = [
     "KnowledgeBase", "Document", "DocumentChunk", "TaskRecord", "GeneralKbCategory",
     "RegistrationInvite", "AppSetting", "SystemNotice",
     "FriendRequest", "Friendship", "UserBlock",
-    "Assistant", "AssistantKbBinding", "Conversation", "ConversationSummary",
+    "Assistant", "AssistantKbBinding", "Conversation", "ConversationGroup", "ConversationSummary",
     "Message", "MessageReference",
 ]

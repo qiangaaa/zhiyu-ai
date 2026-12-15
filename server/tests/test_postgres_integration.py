@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 
 PG_TEST_URL = os.environ.get("PG_TEST_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -31,8 +32,20 @@ def pg_engine():
     engine.dispose()
 
 
+def _pg_current_revision(engine) -> str | None:
+    """读取 PG 当前 alembic 版本；空库或尚无版本表时返回 None。"""
+    if "alembic_version" not in inspect(engine).get_table_names():
+        return None
+    with engine.connect() as conn:
+        return conn.execute(text("select version_num from alembic_version")).scalar()
+
+
 def test_pg_migration_and_types(pg_engine):
-    """全量迁移到 head，校验关键列类型（BYTEA / TIMESTAMP 无时区 / BOOLEAN）。"""
+    """迁移到 0014：校验版本、新表/列/约束、landing 数据迁移与关键列类型。
+
+    先停在 0013 写入 portal/studio 存量偏好，再升 0014 验证 portal→chat；
+    若同一测试库上次已到 0014，先降回 0013，保证可重复执行。
+    """
     from pathlib import Path
 
     from alembic import command
@@ -42,11 +55,34 @@ def test_pg_migration_and_types(pg_engine):
     cfg = Config(str(server_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(server_root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", PG_TEST_URL)
+    current = _pg_current_revision(pg_engine)
+    if current == "0014_general_session_workspace":
+        command.downgrade(cfg, "0013_collab_user_blocks")
+    elif current != "0013_collab_user_blocks":
+        command.upgrade(cfg, "0013_collab_user_blocks")
+
+    # 在 0013 写入存量偏好：portal 应被迁成 chat，studio 保持不变。
+    legacy_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    with pg_engine.begin() as conn:
+        for user_id, landing in zip(legacy_ids, ("portal", "studio")):
+            conn.execute(text(
+                "insert into users (id, username, display_name, password_hash, role, status, "
+                "created_at) values (:id, :name, 'PG迁移测试', '!test!', 'member', 'active', "
+                "current_timestamp)"
+            ), {"id": user_id, "name": f"__pg_mig_{user_id[:8]}"})
+            conn.execute(text(
+                "insert into user_settings (user_id, theme, language, default_landing_page, "
+                "notification_config, created_at, updated_at) values (:id, 'system', 'zh-CN', "
+                ":landing, '{}', current_timestamp, current_timestamp)"
+            ), {"id": user_id, "landing": landing})
+
     command.upgrade(cfg, "head")
 
     with pg_engine.connect() as conn:
         assert conn.execute(text("show timezone")).scalar().upper() == "UTC"
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0013_collab_user_blocks"
+        assert conn.execute(
+            text("select version_num from alembic_version")
+        ).scalar() == "0014_general_session_workspace"
 
         insp = inspect(conn)
         cols = {c["name"]: c for c in insp.get_columns("document_chunks")}
@@ -64,6 +100,95 @@ def test_pg_migration_and_types(pg_engine):
             tuple(item["column_names"]) for item in insp.get_unique_constraints("user_blocks")
         }
         assert ("blocker_id", "blocked_id") in block_uniques
+
+        # 0014：分组表、会话新列、唯一约束与外键。
+        assert "conversation_groups" in insp.get_table_names()
+        group_cols = {c["name"] for c in insp.get_columns("conversation_groups")}
+        assert {"id", "user_id", "name", "sort_order", "created_at", "updated_at"} <= group_cols
+        group_uniques = {
+            tuple(item["column_names"])
+            for item in insp.get_unique_constraints("conversation_groups")
+        }
+        assert ("user_id", "name") in group_uniques
+        conv_cols = {c["name"] for c in insp.get_columns("conversations")}
+        assert {"pinned_at", "group_id"} <= conv_cols
+        group_fks = [
+            fk for fk in insp.get_foreign_keys("conversations")
+            if fk["constrained_columns"] == ["group_id"]
+        ]
+        assert group_fks and group_fks[0]["referred_table"] == "conversation_groups"
+        assert group_fks[0]["options"].get("ondelete") == "SET NULL"
+        landing_cols = {c["name"]: c for c in insp.get_columns("user_settings")}
+        assert "chat" in str(landing_cols["default_landing_page"]["default"]).lower()
+
+    # 存量数据迁移结果：portal→chat，studio 保留。
+    with pg_engine.connect() as conn:
+        migrated = {
+            user_id: conn.execute(text(
+                "select default_landing_page from user_settings where user_id = :id"
+            ), {"id": user_id}).scalar()
+            for user_id in legacy_ids
+        }
+        assert migrated == {legacy_ids[0]: "chat", legacy_ids[1]: "studio"}
+
+    # 事务内验证：新行默认 chat、唯一约束、外键 ON DELETE SET NULL；最后回滚。
+    conn = pg_engine.connect()
+    trans = conn.begin()
+    try:
+        default_user = str(uuid.uuid4())
+        conn.execute(text(
+            "insert into users (id, username, display_name, password_hash, role, status, "
+            "created_at) values (:id, :name, 'PG默认值测试', '!test!', 'member', 'disabled', "
+            "current_timestamp)"
+        ), {"id": default_user, "name": f"__pg_def_{default_user[:8]}"})
+        conn.execute(text(
+            "insert into user_settings (user_id, theme, language, notification_config, "
+            "created_at, updated_at) values (:id, 'system', 'zh-CN', '{}', "
+            "current_timestamp, current_timestamp)"
+        ), {"id": default_user})
+        assert conn.execute(text(
+            "select default_landing_page from user_settings where user_id = :id"
+        ), {"id": default_user}).scalar() == "chat"
+
+        group_id, conv_id = str(uuid.uuid4()), str(uuid.uuid4())
+        conn.execute(text(
+            "insert into conversation_groups (id, user_id, name, sort_order, created_at, "
+            "updated_at) values (:id, :user_id, 'PG分组', 0, current_timestamp, "
+            "current_timestamp)"
+        ), {"id": group_id, "user_id": default_user})
+        conn.execute(text(
+            "insert into conversations (id, user_id, title, kind, group_id, created_at, "
+            "updated_at) values (:id, :user_id, 'PG会话', 'general', :group_id, "
+            "current_timestamp, current_timestamp)"
+        ), {"id": conv_id, "user_id": default_user, "group_id": group_id})
+        # 删除分组后，会话 group_id 应由 ON DELETE SET NULL 置空。
+        conn.execute(text("delete from conversation_groups where id = :id"), {"id": group_id})
+        assert conn.execute(text(
+            "select group_id from conversations where id = :id"
+        ), {"id": conv_id}).scalar() is None
+
+        # 同用户同名分组触发唯一约束（savepoint 回滚，不影响外层事务）。
+        conn.execute(text(
+            "insert into conversation_groups (id, user_id, name, sort_order, created_at, "
+            "updated_at) values (:id, :user_id, '重名组', 0, current_timestamp, "
+            "current_timestamp)"
+        ), {"id": str(uuid.uuid4()), "user_id": default_user})
+        with pytest.raises(IntegrityError):
+            with conn.begin_nested():
+                conn.execute(text(
+                    "insert into conversation_groups (id, user_id, name, sort_order, created_at, "
+                    "updated_at) values (:id, :user_id, '重名组', 0, current_timestamp, "
+                    "current_timestamp)"
+                ), {"id": str(uuid.uuid4()), "user_id": default_user})
+    finally:
+        trans.rollback()
+        conn.close()
+
+    # 清理迁移测试写入的存量用户，保持测试库干净（尽力而为）。
+    with pg_engine.begin() as conn:
+        for user_id in legacy_ids:
+            conn.execute(text("delete from user_settings where user_id = :id"), {"id": user_id})
+            conn.execute(text("delete from users where id = :id"), {"id": user_id})
 
 
 def test_pg_transaction_rollback_and_json(pg_engine):
@@ -87,7 +212,7 @@ def test_pg_transaction_rollback_and_json(pg_engine):
         conn.execute(text(
             "insert into user_settings (user_id, theme, language, default_landing_page, "
             "notification_config, created_at, updated_at) "
-            "values (:id, 'system', 'zh-CN', 'portal', :cfg, current_timestamp, current_timestamp)"
+            "values (:id, 'system', 'zh-CN', 'chat', :cfg, current_timestamp, current_timestamp)"
         ), {"id": user_id, "cfg": '{"notify": true, "types": ["system"]}'})
         cfg = conn.execute(text(
             "select notification_config from user_settings where user_id = :id"
