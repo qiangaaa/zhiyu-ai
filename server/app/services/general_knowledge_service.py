@@ -34,6 +34,7 @@ class RouteResult:
     query_vector: list[float]
     matched_by: str  # rule / vector / miss
     query: str = ""
+    history_queries: tuple[str, ...] = ()
 
 
 def _categories(db: Session) -> list[GeneralKbCategory]:
@@ -101,23 +102,35 @@ def _cache_descriptions(categories: list[GeneralKbCategory]) -> tuple[list[Gener
     return missing, available
 
 
-async def route(db: Session, query: str) -> RouteResult:
-    """先跑规则，未命中再用分类描述的余弦相似度兜底。
+async def route(
+    db: Session, query: str, history_queries: list[str] | None = None,
+) -> RouteResult:
+    """先跑书名路由/规则，未命中再用分类描述的余弦相似度兜底。
 
-    embedding 只发一次请求：规则命中时是 [query]，向量兜底时是
-    [query, 未缓存的描述...]；query 向量同时给后续 KB 检索复用。
+    embedding 只发一次请求：规则命中时是 [改写后的 query]，向量兜底时是
+    [改写后的 query, 未缓存的描述...]；该向量同时给后续 KB 检索复用。
+    history_queries 按由近到远传入，用于“那第X条呢”这类多轮指代补全，
+    与个人工坊知识库检索保持同一套改写规则。
     """
     if not settings.general_kb_enabled:
-        return RouteResult(None, [], "miss", query)
+        return RouteResult(None, [], "miss", query, tuple(history_queries or ()))
     categories = _categories(db)
     if not categories:
-        return RouteResult(None, [], "miss", query)
+        return RouteResult(None, [], "miss", query, tuple(history_queries or ()))
 
-    normalized = query_rewrite.normalize(query)
+    rewritten = (
+        query_rewrite.rewrite(query, history_queries)
+        if settings.retrieval_rewrite_enabled
+        else query_rewrite.RewrittenQuery(text=query, original=query)
+    )
+    routing_text = rewritten.text
+    normalized = query_rewrite.normalize(routing_text)
     title_category = _category_by_document_title(db, categories, normalized)
     if title_category is not None:
-        vectors = await embedding.embed_texts([query])
-        return RouteResult(title_category, vectors[0], "title", query)
+        vectors = await embedding.embed_texts([routing_text])
+        return RouteResult(
+            title_category, vectors[0], "title", query, tuple(history_queries or ()),
+        )
     for category in categories:
         try:
             patterns = compile_rules(category.route_rules)
@@ -125,15 +138,17 @@ async def route(db: Session, query: str) -> RouteResult:
             logger.warning("分类 %s 的规则无法编译，跳过", category.id)
             continue
         if any(pattern.search(normalized) for pattern in patterns):
-            vectors = await embedding.embed_texts([query])
-            return RouteResult(category, vectors[0], "rule", query)
+            vectors = await embedding.embed_texts([routing_text])
+            return RouteResult(
+                category, vectors[0], "rule", query, tuple(history_queries or ()),
+            )
 
     described = [c for c in categories if c.description.strip()]
     if not described:
-        return RouteResult(None, [], "miss", query)
+        return RouteResult(None, [], "miss", query, tuple(history_queries or ()))
     missing, descriptions = _cache_descriptions(described)
     vectors = await embedding.embed_texts(
-        [query] + [query_rewrite.normalize(c.description) for c in missing]
+        [routing_text] + [query_rewrite.normalize(c.description) for c in missing]
     )
     for category, vector in zip(missing, vectors[1:]):
         _DESC_CACHE[(category.id, category.description.strip())] = vector
@@ -152,9 +167,11 @@ async def route(db: Session, query: str) -> RouteResult:
             best_score = score
             best_category = category
     if best_category is None:
-        return RouteResult(None, vectors[0], "miss", query)
+        return RouteResult(None, vectors[0], "miss", query, tuple(history_queries or ()))
     logger.info("通用知识路由命中：category=%s score=%.3f by=vector", best_category.name, best_score)
-    return RouteResult(best_category, vectors[0], "vector", query)
+    return RouteResult(
+        best_category, vectors[0], "vector", query, tuple(history_queries or ()),
+    )
 
 
 async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
@@ -166,8 +183,16 @@ async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
         kb = db.get(KnowledgeBase, result.category.kb_id)
         if kb is None or system_id is None or kb.owner_id != system_id:
             return []
+        if retrieval_service.index_is_stale(kb):
+            logger.warning(
+                "通用知识库 %s 索引已过期（建库 %s/%s，当前 %s/%s），跳过检索",
+                kb.id, kb.embedding_model, kb.embedding_dim,
+                settings.embedding_model_name, settings.embedding_dim,
+            )
+            return []
         hits = await retrieval_service.search_kb_content(
             db, kb.id, result.query, settings.general_kb_top_k,
+            history_queries=list(result.history_queries),
             query_vector=result.query_vector,
         )
         if settings.general_kb_min_score > 0:

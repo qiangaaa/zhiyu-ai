@@ -96,6 +96,37 @@ def test_general_route_prefers_book_title(client, monkeypatch):
     assert calls == [["《中华人民共和国民法典》第五百七十七条"]]
 
 
+def test_general_route_uses_history_for_same_book_followup(client, monkeypatch):
+    """多轮指代“它第X条”继承上一轮书名，通用与个人知识库走同一改写规则。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "法规库")
+        _add_doc(db, kb, "中华人民共和国民法典.pdf", ["第五百七十七条 合同解除。"])
+        _category(db, "法规", kb.id)
+    finally:
+        db.close()
+        gen.close()
+    calls = []
+
+    async def fake_embed(texts):
+        calls.append(texts)
+        return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(gks.embedding, "embed_texts", fake_embed)
+    gen, db = _session(client)
+    try:
+        result = asyncio.run(gks.route(
+            db, "它第五百七十七条怎么规定", history_queries=["《中华人民共和国民法典》"],
+        ))
+    finally:
+        db.close()
+        gen.close()
+    assert result.matched_by == "title"
+    assert result.category.name == "法规"
+    assert result.history_queries == ("《中华人民共和国民法典》",)
+    assert "《中华人民共和国民法典》" in calls[0][0]
+
+
 def test_general_retrieve_prefers_exact_article_over_wrong_vector(client, monkeypatch):
     """向量命中错书时，显式书名 + 条文直查必须把正确条文排到引用首位。"""
     gen, db = _session(client)
@@ -125,6 +156,31 @@ def test_general_retrieve_prefers_exact_article_over_wrong_vector(client, monkey
     assert hits
     assert hits[0].score_kind == "exact"
     assert "当事人可以解除合同" in hits[0].content
+
+
+def test_general_retrieve_skips_stale_embedding_index(client):
+    """通用知识库换嵌入模型后旧索引必须跳过，与个人工坊的 stale 保护一致。"""
+    gen, db = _session(client)
+    try:
+        _ensure_system(db)
+        kb = KnowledgeBase(
+            owner_id=SYSTEM_ID, name="旧索引库", embedding_model="old-model",
+            embedding_dim=settings.embedding_dim,
+        )
+        db.add(kb)
+        db.commit()
+        category = _category(db, "旧索引分类", kb.id)
+    finally:
+        db.close()
+        gen.close()
+    gen, db = _session(client)
+    try:
+        result = gks.RouteResult(category, [0.1], "rule", "旧问题")
+        hits = asyncio.run(gks.retrieve(db, result))
+    finally:
+        db.close()
+        gen.close()
+    assert hits == []
 
 
 def test_exact_hit_counts_as_retrieval_evidence(monkeypatch):

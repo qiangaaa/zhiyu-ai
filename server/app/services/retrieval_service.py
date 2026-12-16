@@ -61,6 +61,18 @@ def _document_names(db: Session, hits: list[SearchHit]) -> dict[str, str]:
     return names
 
 
+def index_is_stale(kb: KnowledgeBase) -> bool:
+    """判断知识库的向量索引是否与当前嵌入模型/维度不一致。
+
+    个人工坊检索与通用知识库检索共用同一判定，避免换嵌入模型后旧索引继续
+    参与检索而给出不可比分数。
+    """
+    return (
+        kb.embedding_model != settings.embedding_model_name
+        or kb.embedding_dim != settings.embedding_dim
+    )
+
+
 def _exact_article_hits(
     db: Session, kb_id: str, rewritten: query_rewrite.RewrittenQuery, limit: int,
 ) -> list[SearchHit]:
@@ -138,8 +150,9 @@ async def _search_kb_content(
 ) -> list[SearchHit]:
     """在指定 KB 内执行检索内容链路，供用户知识库与通用知识库共用。
 
-    query_vector 可复用路由阶段已算好的向量（通用对话）；有历史指代改写时
-    必须重新 embed 改写后的文本，避免向量仍指向旧实体。
+    query_vector 可选，必须是 rewritten.text（含多轮指代改写）的向量；
+    通用路由已按改写文本 embedding，传入可避免二次请求。未提供时此处
+    按 rewrite 后的文本计算。
     """
     # D2：改写只影响检索用文本（embedding/BM25/rerank），不影响落库的原始提问。
     rewritten = (
@@ -147,7 +160,7 @@ async def _search_kb_content(
         if settings.retrieval_rewrite_enabled
         else query_rewrite.RewrittenQuery(text=query, original=query)
     )
-    if query_vector is not None and not rewritten.used_history:
+    if query_vector is not None:
         vector = query_vector
     else:
         vectors = await embedding.embed_texts([rewritten.text])
@@ -206,7 +219,7 @@ async def search_kb(
         raise BizError(404, "知识库不存在")
     # R3：索引 stale 校验。换模型后旧向量与新 query 语义不可比，
     # 返回带分数的结果比"搜不到"更危险（用户会当真）。明确拒绝并提示重建。
-    if kb.embedding_model != settings.embedding_model_name or kb.embedding_dim != settings.embedding_dim:
+    if index_is_stale(kb):
         raise BizError(
             409,
             f"知识库索引已过期：建库模型 {kb.embedding_model}({kb.embedding_dim}维) "

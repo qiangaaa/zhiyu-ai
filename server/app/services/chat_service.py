@@ -515,7 +515,11 @@ async def stream_reply_general(
 
     # W3：路由与检索失败不能影响回答，统一吞掉异常按 miss 处理。
     try:
-        route_result = await general_knowledge_service.route(db, content)
+        # 与个人工坊一致，把上一轮用户提问交给路由/检索做多轮指代补全。
+        recent_queries = _recent_user_queries(db, conversation.id)
+        route_result = await general_knowledge_service.route(
+            db, content, history_queries=recent_queries,
+        )
         hits = await general_knowledge_service.retrieve(db, route_result)
     except Exception:  # noqa: BLE001
         logger.warning("通用知识路由异常，按未命中处理", exc_info=True)

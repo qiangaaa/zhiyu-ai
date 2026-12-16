@@ -165,7 +165,7 @@ def test_general_chat_emits_route_and_reference_without_snippet(client, seeded_a
         db.close()
         gen.close()
 
-    async def fake_route(_db, _query):
+    async def fake_route(_db, _query, **_kwargs):
         return gks.RouteResult(category, [1.0, 0.0], "rule")
 
     async def fake_retrieve(_db, _result):
@@ -223,7 +223,7 @@ def test_general_chat_survives_route_exception(client, seeded_admin, monkeypatch
     }).json()["data"]["id"]
     sid = client.post(f"{GENERAL}/sessions", headers=h, json={}).json()["data"]["id"]
 
-    async def boom(*_args):
+    async def boom(*_args, **_kwargs):
         raise RuntimeError("embedding 服务挂了")
 
     async def fake_stream(*_args, **_kwargs):
