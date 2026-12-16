@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
 import { SidebarNotice } from "./SidebarNotice";
@@ -6,7 +7,6 @@ import { SidebarUser } from "./SidebarUser";
 import { WorkspaceTopbar } from "./WorkspaceTopbar";
 import { assistantApi, collabApi, kbApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { Assistant, KnowledgeBase } from "@/types";
 
 interface ModuleNav {
   key: "home" | "studio" | "kb" | "collab" | "agent";
@@ -46,53 +46,41 @@ export function WorkshopShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const section = resolveSection(location.pathname);
-  const [recent, setRecent] = useState<RecentEntry[]>([]);
-  const [pendingRequests, setPendingRequests] = useState(0);
+  // 与工作台/知识库页共用 React Query 缓存：应用新增、改名、发布、删除或知识库变化后会同步刷新侧栏。
+  const assistantsQuery = useQuery({ queryKey: ["assistants"], queryFn: () => assistantApi.list() });
+  const kbsQuery = useQuery({ queryKey: ["kbs"], queryFn: kbApi.list });
+  const incomingRequestsQuery = useQuery({
+    queryKey: ["collab-incoming-requests"],
+    queryFn: () => collabApi.listFriendRequests("incoming"),
+  });
+  const pendingRequests = incomingRequestsQuery.data?.length ?? 0;
 
-  useEffect(() => {
-    let alive = true;
-    /** 加载最近使用的应用/知识库与待处理好友申请数量。 */
-    const load = async () => {
-      try {
-        const [apps, kbs] = await Promise.all([
-          assistantApi.list().catch(() => [] as Assistant[]),
-          kbApi.list().catch(() => [] as KnowledgeBase[]),
-        ]);
-        const collab = await collabApi.listFriendRequests("incoming").catch(() => []);
-        if (!alive) return;
-        const appEntries: RecentEntry[] = [...apps]
-          .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
-          .slice(0, 2)
-          .map((app) => ({
-            key: `app-${app.id}`,
-            label: app.name,
-            meta: `应用 · ${new Date(app.updated_at).toLocaleDateString("zh-CN")}`,
-            icon: "bot",
-            tone: "app",
-            path: `/studio/app/${app.id}/edit`,
-          }));
-        const kbEntries: RecentEntry[] = [...kbs]
-          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-          .slice(0, 2)
-          .map((kb) => ({
-            key: `kb-${kb.id}`,
-            label: kb.name,
-            meta: `知识库 · ${kb.doc_count} 篇文档`,
-            icon: "book",
-            tone: "kb",
-            path: `/studio/kb?kb=${kb.id}`,
-          }));
-        setRecent([...appEntries, ...kbEntries].slice(0, 4));
-        setPendingRequests(collab.length);
-      } catch {
-        // 侧栏辅助信息失败时静默降级，不阻塞主内容。
-      }
-    };
-    void load();
-    return () => { alive = false; };
-  }, []);
-
-  const recentItems = useMemo(() => recent, [recent]);
+  /** 由真实应用/知识库列表派生最近使用：最近更新的两个应用 + 最近创建的两个知识库。 */
+  const recentItems = useMemo(() => {
+    const appEntries: RecentEntry[] = [...(assistantsQuery.data ?? [])]
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+      .slice(0, 2)
+      .map((app) => ({
+        key: `app-${app.id}`,
+        label: app.name,
+        meta: `应用 · ${new Date(app.updated_at).toLocaleDateString("zh-CN")}`,
+        icon: "bot",
+        tone: "app",
+        path: `/studio/app/${app.id}/edit`,
+      }));
+    const kbEntries: RecentEntry[] = [...(kbsQuery.data ?? [])]
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .slice(0, 2)
+      .map((kb) => ({
+        key: `kb-${kb.id}`,
+        label: kb.name,
+        meta: `知识库 · ${kb.doc_count} 篇文档`,
+        icon: "book",
+        tone: "kb",
+        path: `/studio/kb?kb=${kb.id}`,
+      }));
+    return [...appEntries, ...kbEntries].slice(0, 4);
+  }, [assistantsQuery.data, kbsQuery.data]);
 
   return (
     <div className="ws-app">

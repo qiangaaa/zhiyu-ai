@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { assistantApi, kbApi, modelApi } from "@/lib/api";
@@ -447,6 +448,7 @@ function StudioAppCard({
 export function StudioWorkspacePage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const qc = useQueryClient();
 
   const [assistants, setAssistants] = useState<Assistant[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
@@ -556,6 +558,8 @@ export function StudioWorkspacePage() {
 
   /** 操作成功后重新拉取列表；刷新失败时保留本地已更新数据，不回滚成功结果。 */
   const refreshList = async () => {
+    // 同步刷新侧栏「最近使用」共享缓存，避免新建/改名/发布/删除后仍显示旧列表。
+    void qc.invalidateQueries({ queryKey: ["assistants"] });
     try {
       setAssistants(await assistantApi.list());
     } catch {

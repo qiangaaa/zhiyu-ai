@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
 import { Icon } from "@/components/ui/Icon";
 import { Select } from "@/components/ui/Select";
@@ -236,6 +237,7 @@ export function StudioEditorPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
+  const qc = useQueryClient();
   const { start, abort, streaming } = useSSE();
   const isEdit = Boolean(id);
 
@@ -541,6 +543,8 @@ export function StudioEditorPage() {
         target = await assistantApi.patch(target.id, payload);
         setAssistant(target);
       }
+      // 新建/保存后刷新侧栏最近使用与知识库引用统计，不必等整页刷新。
+      void qc.invalidateQueries({ queryKey: ["assistants"] });
 
       // 保存已成功：同步基准与快照；恢复默认时把参数重置为模型默认并清除应用级覆盖标志。
       if (resetParamsToDefault) {
@@ -701,6 +705,7 @@ export function StudioEditorPage() {
     try {
       const updated = await assistantApi.unpublish(assistant.id);
       setAssistant(updated);
+      void qc.invalidateQueries({ queryKey: ["assistants"] });
       setDialog(null);
       toast("已撤回为草稿");
     } catch (unpublishError: unknown) {
@@ -716,6 +721,7 @@ export function StudioEditorPage() {
     setRemoving(true);
     try {
       await assistantApi.remove(assistant.id);
+      void qc.invalidateQueries({ queryKey: ["assistants"] });
       setDialog(null);
       toast("已删除应用");
       navigate("/studio/workspace");
