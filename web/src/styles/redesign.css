@@ -13,7 +13,6 @@
   background-size: cover;
   background-position: center 34%;
   background-repeat: no-repeat;
-  background-attachment: fixed;
 }
 
 /* ── 顶栏 ───────────────────────────── */
@@ -24,9 +23,8 @@
   align-items: center;
   gap: 8px;
   padding: 0 22px;
-  background: rgba(8, 13, 29, 0.72);
+  background: rgba(8, 13, 29, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-  backdrop-filter: blur(22px);
   position: relative;
   z-index: 40;
 }
@@ -163,8 +161,7 @@
   position: relative;
   padding: 20px 13px 14px;
   color: #fff;
-  background: linear-gradient(175deg, rgba(7, 12, 26, 0.9) 0%, rgba(10, 16, 33, 0.86) 55%, rgba(7, 12, 26, 0.94) 100%);
-  backdrop-filter: blur(18px);
+  background: linear-gradient(175deg, #0a1020 0%, #0d1529 55%, #0a1020 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;

@@ -619,8 +619,13 @@ export function ChatPage() {
     // 加载中/错误态下没有 endRef，此时不要消耗“瞬时滚动”标记，等消息真正渲染后再定位。
     if (!target) return;
     const behavior: ScrollBehavior = scrollInstantRef.current || streaming ? "auto" : "smooth";
-    target.scrollIntoView({ behavior, block: "end" });
-    scrollInstantRef.current = false;
+    // 按动画帧合并高频流式增量，避免每个 token 都触发布局与滚动计算。
+    const frame = requestAnimationFrame(() => {
+      if (!stickRef.current) return;
+      target.scrollIntoView({ behavior, block: "end" });
+      scrollInstantRef.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [messages, streamText, streamReasoning, streaming, failed]);
 
   // 会话列表变化（如批量/删除后）时，把已不存在的勾选项从批量选择中剔除。

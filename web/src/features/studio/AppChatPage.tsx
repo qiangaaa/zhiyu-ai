@@ -759,13 +759,17 @@ export function AppChatPage() {
     };
   }, [loadInitial, abort]);
 
+  // 贴底滚动：加载消息、收到增量、出现/消失流式态时，若用户原本在底部则跟随到底。
+  // 直接赋值而非平滑滚动，避免动画期间 onScroll 把贴底标记误判为 false；按动画帧合并高频增量。
   useEffect(() => {
-    // 贴底滚动：加载消息、收到增量、出现/消失流式态时，若用户原本在底部则跟随到底。
-    // 使用直接赋值而非平滑滚动，避免动画期间 onScroll 把贴底标记误判为 false 导致后续增量不再跟随。
     if (!stickRef.current) return;
     const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, streamText, streamRefs, streaming]);
+    if (!el) return;
+    const frame = requestAnimationFrame(() => {
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [messages, streamReasoning, streamRefs, streamText, streaming]);
 
   useEffect(() => {
     // 打开改名弹窗时聚焦并全选输入框，方便直接输入新名称。
