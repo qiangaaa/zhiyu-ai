@@ -765,10 +765,7 @@
   margin: 10px 12px 12px 10px;
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.42);
-  background:
-    linear-gradient(180deg, rgba(248, 251, 255, 0.16) 0%, rgba(233, 242, 255, 0.06) 55%, rgba(217, 232, 255, 0.12) 100%),
-    url("/assets/chat-sky.svg") center / cover no-repeat;
-  background-color: #dce9ff;
+  background: linear-gradient(180deg, #f0f6ff 0%, #dce9ff 48%, #c8dcff 100%);
   box-shadow: 0 14px 36px rgba(8, 20, 52, 0.2);
 }
 

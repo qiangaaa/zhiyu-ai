@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { ChatSkyBackdrop } from "@/components/layout/ChatSkyBackdrop";
 import { SidebarNotice } from "@/components/layout/SidebarNotice";
 import { SidebarUser } from "@/components/layout/SidebarUser";
 import { WorkspaceTopbar } from "@/components/layout/WorkspaceTopbar";
@@ -1482,8 +1483,9 @@ export function ChatPage() {
           </div>
         </aside>
 
-        <main className="gc-main">
-          <section className="gc-chat-col">
+              <main className="gc-main">
+                <ChatSkyBackdrop />
+                <section className="gc-chat-col">
             <div className="gc-thread-head">
               <button
                 type="button"
