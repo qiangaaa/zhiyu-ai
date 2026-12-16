@@ -139,6 +139,26 @@ function SourceChips({ references }: { references?: MessageReferenceItem[] | nul
   );
 }
 
+/** 思考过程折叠块：默认收起；流式生成时默认展开并跟随最新内容更新。 */
+function ReasoningBlock({ text, defaultOpen = false, live = false }: { text: string; defaultOpen?: boolean; live?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={cn("ac-reasoning", open && "open")}>
+      <button
+        type="button"
+        className="ac-reasoning-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((previous) => !previous)}
+      >
+        <Icon name="sparkles" size="sm" />
+        <span>{live ? "正在思考…" : "思考过程"}</span>
+        <Icon name="chevron-right" className="ac-rev-chev" />
+      </button>
+      {open ? <div className="ac-reasoning-body">{text}</div> : null}
+    </div>
+  );
+}
+
 /**
  * 应用对话页：在 WorkshopShell 主区内渲染「应用历史列（深色玻璃）+ 对话面板（浅色）」。
  * 仅使用已有的 assistantApi / sessionApi / kbApi：支持新建/打开/改名/删除会话、流式、引用、停止与失败重试；
@@ -157,6 +177,8 @@ export function AppChatPage() {
   const stickRef = useRef(true);
   // 流式内容/引用累积放 ref，避免 onEvent 闭包拿到旧 state 导致内容丢失。
   const textRef = useRef("");
+  // 流式思考过程同样放 ref，避免闭包读到旧值。
+  const reasoningRef = useRef("");
   const refsRef = useRef<MessageReferenceItem[]>([]);
   // 当前流归属的会话；切换或删除会话后据此丢弃迟到的流事件。
   const streamSessionRef = useRef<string | null>(null);
@@ -171,12 +193,17 @@ export function AppChatPage() {
   const [kbNames, setKbNames] = useState<Record<string, string>>({});
   /** 模型 ID 到展示名的映射；模型接口失败时退回显示模型 ID。 */
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
+  /** 模型列表：用于判断当前应用绑定的模型是否支持深度思考。 */
+  const [models, setModels] = useState<AiModel[]>([]);
+  /** 深度思考开关：默认沿用应用配置/模型默认，用户本次对话可覆盖。 */
+  const [thinking, setThinking] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [current, setCurrent] = useState<ChatSession | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [streamText, setStreamText] = useState("");
+  const [streamReasoning, setStreamReasoning] = useState("");
   const [streamRefs, setStreamRefs] = useState<MessageReferenceItem[]>([]);
   // 失败后保留刚才的问题，供「重试刚才的问题」重发（docs/12 §D8、C4）。
   const [failed, setFailed] = useState<string | null>(null);
@@ -225,6 +252,29 @@ export function AppChatPage() {
     composerHint = "正在加载应用配置…";
   }
 
+  /** 应用绑定的模型；用于展示名与深度思考能力判断。 */
+  const activeModel = useMemo(
+    () => models.find((model) => model.id === assistant?.model_id) ?? null,
+    [models, assistant?.model_id],
+  );
+  const thinkingSupported = Boolean(activeModel?.supports_thinking);
+  // 深度思考不可用时给出明确原因；可用时不额外占位，沿用原有配置说明。
+  const thinkingHint = !assistant
+    ? ""
+    : !assistant.model_id
+      ? "应用未绑定模型"
+      : !activeModel
+        ? "模型信息不可用"
+        : !thinkingSupported
+          ? "当前模型不支持深度思考"
+          : "";
+  const composerStatusHint = loadError || isDraft || !assistant ? composerHint : (thinkingHint || composerHint);
+
+  // 模型切换/加载后若当前模型不支持思考，自动关闭开关，避免发送必失败请求。
+  useEffect(() => {
+    if (thinking && !thinkingSupported) setThinking(false);
+  }, [thinking, thinkingSupported]);
+
   /** 历史会话先按标题搜索（前端过滤），再按最近活跃时间分组。 */
   const groupedSessions = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -239,8 +289,10 @@ export function AppChatPage() {
     streamSessionRef.current = null;
     abort();
     textRef.current = "";
+    reasoningRef.current = "";
     refsRef.current = [];
     setStreamText("");
+    setStreamReasoning("");
     setStreamRefs([]);
     setFailed(null);
     setLoadingMessages(false);
@@ -291,6 +343,8 @@ export function AppChatPage() {
     setAssistant(null);
     setKbNames({});
     setModelNames({});
+    setModels([]);
+    setThinking(false);
     setSessions([]);
     setCurrent(null);
     setMessages([]);
@@ -326,9 +380,20 @@ export function AppChatPage() {
         }
       }
       if (token !== loadTokenRef.current) return;
+      const selectedModel = models.find((model) => model.id === app.model_id) ?? null;
+      const configThinking = app.config?.model_params?.enable_thinking;
+      const modelThinking = selectedModel?.params?.enable_thinking;
+      // 默认沿用应用配置；应用未显式配置时，沿用模型默认层是否开启思考；都没有则关闭。
+      const initialThinking = typeof configThinking === "boolean"
+        ? configThinking
+        : typeof modelThinking === "boolean"
+          ? modelThinking
+          : false;
       setAssistant(app);
       setKbNames(Object.fromEntries(kbs.map((kb) => [kb.id, kb.name])));
       setModelNames(Object.fromEntries(models.map((model) => [model.id, model.display_name || model.model_name])));
+      setModels(models);
+      setThinking(initialThinking);
       setSessions(sorted);
       setCurrent(sorted[0] ?? null);
       setMessages(firstMessages);
@@ -410,8 +475,10 @@ export function AppChatPage() {
     setDraft("");
     setFailed(null);
     textRef.current = "";
+    reasoningRef.current = "";
     refsRef.current = [];
     setStreamText("");
+    setStreamReasoning("");
     setStreamRefs([]);
     stickRef.current = true;
     const userMessage: ChatMessage = {
@@ -428,7 +495,7 @@ export function AppChatPage() {
     // 新建会话时消息区已被清空，直接放入本条用户消息；否则追加到当前消息末尾。
     setMessages((prev) => (createdNew ? [userMessage] : [...prev, userMessage]));
     await start(
-      (signal) => sessionApi.chat(sessionId, content, signal),
+      (signal) => sessionApi.chat(sessionId, { content, enable_thinking: thinking }, signal),
       {
         onEvent: async (event: SseEvent) => {
           // 会话已切换/删除时丢弃旧流事件，避免内容串到新会话。
@@ -436,6 +503,9 @@ export function AppChatPage() {
           if (event.type === "delta") {
             textRef.current += event.data.content;
             setStreamText(textRef.current);
+          } else if (event.type === "reasoning") {
+            reasoningRef.current += event.data.content;
+            setStreamReasoning(reasoningRef.current);
           } else if (event.type === "reference") {
             refsRef.current = [...refsRef.current, event.data];
             setStreamRefs(refsRef.current);
@@ -444,6 +514,8 @@ export function AppChatPage() {
             setFailed(content);
             // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
             setStreamText("");
+            setStreamReasoning("");
+            reasoningRef.current = "";
             setStreamRefs([]);
           } else if (event.type === "done") {
             // 以服务端落库结果为准回读，避免本地闭包丢内容/引用。
@@ -457,7 +529,7 @@ export function AppChatPage() {
                   id: event.data.message_id ?? `local-${Date.now()}`,
                   role: "assistant",
                   content: textRef.current,
-                  reasoning_content: null,
+                  reasoning_content: reasoningRef.current || null,
                   token_usage: event.data.token_usage ?? null,
                   is_compacted: false,
                   params_snapshot: null,
@@ -469,6 +541,8 @@ export function AppChatPage() {
             if (streamSessionRef.current === sessionId) {
               setFailed(null);
               setStreamText("");
+              setStreamReasoning("");
+              reasoningRef.current = "";
               setStreamRefs([]);
               // 首轮问答后标题/活跃时间可能更新，结束后刷新历史列。
               void refreshSessions();
@@ -480,6 +554,8 @@ export function AppChatPage() {
           toast(message);
           setFailed(content);
           setStreamText("");
+          setStreamReasoning("");
+          reasoningRef.current = "";
           setStreamRefs([]);
         },
       },
@@ -954,6 +1030,7 @@ export function AppChatPage() {
                   <div className="ac-msg ac-msg-ai" key={m.id}>
                     <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                     <div className="ac-ai-body">
+                      {m.reasoning_content ? <ReasoningBlock text={m.reasoning_content} /> : null}
                       <div className="ac-md"><MarkdownText text={m.content} /></div>
                       <SourceChips references={m.references} />
                       {m.is_compacted ? (
@@ -965,16 +1042,17 @@ export function AppChatPage() {
                   </div>
                 )
               ))}
-              {(streamText || streamRefs.length > 0) ? (
+              {(streamText || streamReasoning || streamRefs.length > 0) ? (
                 <div className="ac-msg ac-msg-ai">
                   <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                   <div className="ac-ai-body">
+                    {streamReasoning ? <ReasoningBlock text={streamReasoning} defaultOpen live={streaming} /> : null}
                     {streamText ? <div className="ac-md"><MarkdownText text={streamText} /></div> : null}
                     <SourceChips references={streamRefs} />
                   </div>
                 </div>
               ) : null}
-              {streaming && !streamText && streamRefs.length === 0 ? (
+              {streaming && !streamText && !streamReasoning && streamRefs.length === 0 ? (
                 <div className="ac-msg ac-msg-ai">
                   <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                   <div className="ac-ai-body">
@@ -1012,10 +1090,21 @@ export function AppChatPage() {
               aria-label="给应用发送消息"
             />
             <div className="ac-composer-tools">
-              <span className="ac-composer-hint">
-                <Icon name="sparkles" size="sm" />
-                {composerHint}
-              </span>
+              <div className="ac-composer-left">
+                <button
+                  type="button"
+                  className={cn("ac-tool-pill", thinking && "on")}
+                  disabled={!isPublished || !thinkingSupported}
+                  aria-pressed={thinking}
+                  title={thinkingSupported
+                    ? (thinking ? "关闭深度思考" : "开启后模型会先输出思考过程")
+                    : (thinkingHint || "当前模型不支持深度思考")}
+                  onClick={() => setThinking((previous) => !previous)}
+                >
+                  <Icon name="sparkles" size="sm" />深度思考
+                </button>
+                <span className="ac-composer-hint">{composerStatusHint}</span>
+              </div>
               {streaming ? (
                 <button type="button" className="ac-stop" onClick={handleStop} title="停止生成">
                   <span className="ac-stop-square" aria-hidden="true" />停止

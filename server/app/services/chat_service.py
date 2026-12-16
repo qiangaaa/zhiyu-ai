@@ -359,6 +359,7 @@ async def stream_reply(
     assistant: Assistant,
     content: str,
     preview: bool = False,
+    enable_thinking: bool | None = None,
 ) -> AsyncIterator[str]:
     """逐条产出 SSE 事件字符串；preview 模式不写库。
 
@@ -379,6 +380,11 @@ async def stream_reply(
     params, _source = merge_studio_params(
         model.params, assistant.config.get("model_params") if assistant.config else None
     )
+    # 工作室对话/预览可由请求显式覆盖深度思考开关；不传时沿用应用配置与模型默认。
+    if enable_thinking is not None:
+        if enable_thinking and not supports_thinking(model.params, model.model_name):
+            raise BizError(400, "当前模型不支持深度思考")
+        params.enable_thinking = enable_thinking
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
     # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。

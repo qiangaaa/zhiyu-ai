@@ -227,7 +227,8 @@ async def chat(
                     )
         try:
             async for frame in chat_service.stream_reply(
-                db, user, conversation, assistant, payload.content
+                db, user, conversation, assistant, payload.content,
+                enable_thinking=payload.enable_thinking,
             ):
                 yield frame
         except BizError as exc:
@@ -289,7 +290,8 @@ async def preview(
         """生成预览流，不落库。"""
         try:
             async for frame in chat_service.stream_reply(
-                db, user, temp, assistant, payload.content, preview=True
+                db, user, temp, assistant, payload.content, preview=True,
+                enable_thinking=payload.enable_thinking,
             ):
                 yield frame
         except BizError as exc:

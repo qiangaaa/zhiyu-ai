@@ -409,6 +409,6 @@ export const sessionApi = {
   patch: (sessionId: string, title: string) =>
     request<ChatSession>(`/sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   remove: (sessionId: string) => request<null>(`/sessions/${sessionId}`, { method: "DELETE" }),
-  chat: (sessionId: string, content: string, signal?: AbortSignal) =>
-    requestStream(`/sessions/${sessionId}/chat`, { content }, signal),
+  chat: (sessionId: string, body: { content: string; enable_thinking?: boolean }, signal?: AbortSignal) =>
+    requestStream(`/sessions/${sessionId}/chat`, body, signal),
 };

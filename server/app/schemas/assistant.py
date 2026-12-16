@@ -217,6 +217,8 @@ class MessageOut(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """对话请求；本期只有 content，参数来自应用配置。"""
+    """对话/预览请求：content 为必填；enable_thinking 可选覆盖应用配置的深度思考开关。"""
 
     content: str = Field(min_length=1, max_length=8000)
+    # None 表示沿用应用配置/模型默认；true/false 表示用户本次对话显式开关（仅工作室对话与预览使用）。
+    enable_thinking: bool | None = None
