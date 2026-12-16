@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/Icon";
 import { systemNoticeApi } from "@/lib/api";
 import { NOTICE_CATEGORY_LABEL } from "@/features/studio/notices";
@@ -42,6 +43,19 @@ export function SidebarNotice() {
     return () => window.removeEventListener("zhiyu:open-notices", openAll);
   }, []);
 
+  // 弹窗打开时支持 Esc 关闭；侧栏的 backdrop-filter 会截断 fixed 子元素，因此弹窗通过 portal 挂到 body。
+  useEffect(() => {
+    if (!open) return;
+    /** Esc 关闭公告弹窗并回到列表。 */
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      setSelected(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   const latest = notices[0] ?? null;
   const visible = latest !== null && latest.id !== dismissedId;
   const publishedAt = useMemo(
@@ -77,7 +91,7 @@ export function SidebarNotice() {
       </div>
     ) : null}
 
-    {open ? (
+    {open ? createPortal(
       <div className="ws-modal-backdrop" onClick={() => setOpen(false)}>
         <div className="ws-notice-modal" role="dialog" aria-modal="true" aria-label="系统公告" onClick={(event) => event.stopPropagation()}>
           <div className="ws-notice-modal-head">
@@ -122,6 +136,6 @@ export function SidebarNotice() {
           )}
         </div>
       </div>
-    ) : null}
+    , document.body) : null}
   </>;
 }
