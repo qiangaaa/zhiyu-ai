@@ -5,5 +5,8 @@
 .md-table th,.md-table td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
 .md-table th{background:var(--surface);color:var(--text);font-weight:600}
 .md-table tbody tr:nth-child(even) td{background:var(--bg)}
-.md-code-block{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow-x:auto;font-size:12px;line-height:1.65;margin:10px 0}
-.md-code-block code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
+.md-inline-code{padding:1px 5px;border-radius:5px;background:#eef2fa;border:1px solid #dbe3f1;color:#344a7a;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:0.9em;font-weight:500}
+.md-code-block{background:#111a2e;border:1px solid #25324d;border-left:3px solid #6f86ff;border-radius:11px;padding:12px 14px;overflow-x:auto;font-size:12px;line-height:1.72;margin:11px 0;color:#e8eefc;box-shadow:0 6px 16px rgba(15,23,42,.10);tab-size:2;scrollbar-width:thin;scrollbar-color:#3a4a6a transparent}
+.md-code-block code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;color:inherit;background:transparent;border:0;padding:0;font-size:inherit}
+.md-code-block::-webkit-scrollbar{height:8px}
+.md-code-block::-webkit-scrollbar-thumb{background:#3a4a6a;border-radius:99px}
