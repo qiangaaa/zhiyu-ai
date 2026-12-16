@@ -6,12 +6,11 @@ import { NOTICE_CATEGORY_LABEL } from "@/features/studio/notices";
 import { cn } from "@/lib/utils";
 import type { SystemNotice } from "@/types";
 
-const DISMISS_KEY = "zhiyu.notice.dismissed";
-
 /** 侧栏左下角系统公告：展示最新一条，支持关闭、查看全部与通知铃铛触发。 */
 export function SidebarNotice() {
   const [notices, setNotices] = useState<SystemNotice[]>([]);
-  const [dismissedId, setDismissedId] = useState<string>(() => localStorage.getItem(DISMISS_KEY) ?? "");
+  // 仅记录本次页面会话内关闭的公告：刷新、重新进入或后续新公告都会重新展示，避免被永久隐藏。
+  const [dismissedId, setDismissedId] = useState("");
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<SystemNotice | null>(null);
 
@@ -63,10 +62,9 @@ export function SidebarNotice() {
     [latest],
   );
 
-  /** 关闭当前最新公告：本机记录 ID，有新公告时重新展示。 */
+  /** 关闭当前最新公告：仅当次隐藏，不写入持久化存储；刷新或重新进入后恢复展示。 */
   const dismiss = () => {
     if (!latest) return;
-    localStorage.setItem(DISMISS_KEY, latest.id);
     setDismissedId(latest.id);
   };
 
