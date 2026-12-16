@@ -1,10 +1,14 @@
 .md-image{max-width:100%;height:auto;border-radius:10px;vertical-align:middle;border:1px solid var(--line-soft);margin:6px 0}
 .md-link{color:var(--brand);text-decoration:underline;text-underline-offset:2px}
-.md-table-wrap{width:100%;overflow-x:auto;margin:10px 0}
+.md-table-wrap{width:100%;overflow-x:auto;margin:12px 0 14px;border:1px solid #cfd8e9;border-top:3px solid #6f86ff;border-radius:12px;background:#fff;box-shadow:0 6px 18px rgba(28,44,90,.08)}
 .md-table{border-collapse:collapse;width:100%;font-size:12px;line-height:1.6}
-.md-table th,.md-table td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
-.md-table th{background:var(--surface);color:var(--text);font-weight:600}
-.md-table tbody tr:nth-child(even) td{background:var(--bg)}
+.md-table th,.md-table td{padding:9px 11px;text-align:left;vertical-align:top;border-right:1px solid #eef2f8}
+.md-table th{background:linear-gradient(180deg,#f0f4ff 0%,#e7edff 100%);color:#2b3c63;font-weight:700;border-right-color:#dfe7f6;border-bottom:2px solid #c8d4f0;white-space:nowrap}
+.md-table td{border-top:1px solid #e8edf6;color:#33405a}
+.md-table tbody td:first-child{font-weight:600;color:#2b3a56}
+.md-table th:last-child,.md-table td:last-child{border-right:0}
+.md-table tbody tr:nth-child(even) td{background:#f7f9fe}
+.md-table tbody tr:hover td{background:#eef4ff}
 .md-inline-code{padding:1px 5px;border-radius:5px;background:#eef2fa;border:1px solid #dbe3f1;color:#344a7a;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:0.9em;font-weight:500}
 .md-code-block{background:#111a2e;border:1px solid #25324d;border-left:3px solid #6f86ff;border-radius:11px;padding:12px 14px;overflow-x:auto;font-size:12px;line-height:1.72;margin:11px 0;color:#e8eefc;box-shadow:0 6px 16px rgba(15,23,42,.10);tab-size:2;scrollbar-width:thin;scrollbar-color:#3a4a6a transparent}
 .md-code-block code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;color:inherit;background:transparent;border:0;padding:0;font-size:inherit}
