@@ -763,9 +763,9 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(900px 420px at 82% 0%, rgba(112, 137, 255, 0.1), transparent 68%),
-    radial-gradient(760px 420px at 8% 104%, rgba(34, 197, 148, 0.055), transparent 72%),
-    linear-gradient(180deg, #f8f9fd 0%, #f4f6fb 100%);
+    linear-gradient(180deg, rgba(248, 251, 255, 0.34) 0%, rgba(239, 245, 255, 0.18) 55%, rgba(232, 241, 255, 0.36) 100%),
+    url("/assets/chat-sky.svg") center / cover no-repeat;
+  background-color: #eef4ff;
 }
 
 .gc-main::before {
@@ -774,7 +774,7 @@
   inset: 0;
   background-image: radial-gradient(rgba(84, 103, 150, 0.07) 1px, transparent 1px);
   background-size: 24px 24px;
-  opacity: 0.42;
+  opacity: 0.24;
   mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85), transparent 62%);
   -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85), transparent 62%);
   pointer-events: none;
@@ -966,14 +966,14 @@
   max-width: 74%;
   padding: 10px 14px;
   border-radius: 16px 16px 5px 16px;
-  background: #edf3ff;
-  border: 1px solid #e0eaff;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid #d7e5ff;
   color: #26324e;
   font-size: 13px;
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
-  box-shadow: 0 3px 10px rgba(59, 91, 253, 0.045);
+  box-shadow: 0 4px 12px rgba(59, 91, 253, 0.08);
 }
 
 .gc-msg-assistant {

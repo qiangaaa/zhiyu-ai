@@ -132,23 +132,26 @@
   box-shadow: 0 2px 8px rgba(180, 110, 40, 0.18);
 }
 
-/* 通用对话：浅色顶栏 + 深色历史侧栏 + 浅色主区 */
+/* 通用对话：浅蓝星夜主题（顶栏/主区与提亮后的侧栏统一） */
 .ws-topbar.ws-topbar-chat {
-  background: rgba(255, 255, 255, 0.92);
-  border-bottom-color: rgba(228, 233, 244, 0.92);
+  background:
+    linear-gradient(90deg, rgba(248, 251, 255, 0.9) 0%, rgba(232, 241, 255, 0.72) 55%, rgba(248, 251, 255, 0.9) 100%),
+    url("/assets/chat-sky.svg") center 18% / cover no-repeat;
+  border-bottom-color: rgba(202, 216, 242, 0.92);
+  box-shadow: 0 6px 20px rgba(40, 60, 120, 0.06);
 }
-.ws-topbar-chat .ws-brand { color: #111a31; }
-.ws-topbar-chat .ws-nav-divider { background: #e4e8f2; }
+.ws-topbar-chat .ws-brand { color: #142044; }
+.ws-topbar-chat .ws-nav-divider { background: #cfdcf4; }
 .ws-topbar-chat .ws-nav-item {
   color: #3349c8;
-  background: #f3f6ff;
-  border: 1px solid #e3eaff;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid #d5e0ff;
 }
-.ws-topbar-chat .ws-nav-item:hover { background: #eaf0ff; border-color: #d5e0ff; color: #2745e8; }
-.ws-topbar-chat .ws-status-pill { color: #12805c; background: #f2fbf7; border-color: #d6f2e7; }
-.ws-topbar-chat .ws-icon-btn { color: #667085; }
-.ws-topbar-chat .ws-icon-btn:hover { background: #f3f5fa; color: #24304a; }
-.ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #fff; }
+.ws-topbar-chat .ws-nav-item:hover { background: rgba(255, 255, 255, 0.9); border-color: #c6d6ff; color: #2745e8; }
+.ws-topbar-chat .ws-status-pill { color: #12805c; background: rgba(243, 252, 248, 0.85); border-color: #d6f2e7; }
+.ws-topbar-chat .ws-icon-btn { color: #4f5f84; }
+.ws-topbar-chat .ws-icon-btn:hover { background: rgba(255, 255, 255, 0.7); color: #24304a; }
+.ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #f2f7ff; }
 
 /* ── 外壳与侧栏 ───────────────────────── */
 .ws-shell { flex: 1; min-height: 0; display: flex; }
