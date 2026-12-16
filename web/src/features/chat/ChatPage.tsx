@@ -358,7 +358,14 @@ export function ChatPage() {
   const textRef = useRef("");
   const reasoningRef = useRef("");
   const refsRef = useRef<MessageReferenceItem[]>([]);
-  /** 流式序号：切换会话/新建/删除当前会话后让旧 SSE 回调自动失效。 */
+  const routeRef = useRef<string | null>(null);
+  /** 按会话保存失败状态，切换出去后返回时仍能看到失败与重试入口。 */
+  const failedRef = useRef<Record<string, string>>({});
+  /** 当前后台流所属会话；切换会话时不清空，流结束后清理。 */
+  const activeStreamSessionRef = useRef<string | null>(null);
+  /** 当前正在查看的会话；用于判断流式回调是否应更新界面。 */
+  const visibleSessionIdRef = useRef<string | null>(null);
+  /** 流式序号：停止/新建/删除当前会话后让旧 SSE 回调自动失效。 */
   const streamSeqRef = useRef(0);
   /** 消息加载序号：快速切换会话时丢弃过期响应。 */
   const messagesSeqRef = useRef(0);
@@ -416,15 +423,35 @@ export function ChatPage() {
   const stopActiveStream = useCallback(() => {
     streamSeqRef.current += 1;
     abort();
+    activeStreamSessionRef.current = null;
     textRef.current = "";
     reasoningRef.current = "";
     refsRef.current = [];
+    routeRef.current = null;
+    failedRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
     setRouteCategory(null);
     setFailed(null);
   }, [abort]);
+
+  /** 切换会话时只切换“可见”的流式状态，后台流的 ref 缓冲保持不动。 */
+  const restoreVisibleStream = useCallback((sessionId: string | null) => {
+    if (sessionId && activeStreamSessionRef.current === sessionId) {
+      setStreamText(textRef.current);
+      setStreamReasoning(reasoningRef.current);
+      setStreamRefs(refsRef.current);
+      setRouteCategory(routeRef.current);
+      setFailed(failedRef.current[sessionId] ?? null);
+      return;
+    }
+    setStreamText("");
+    setStreamReasoning("");
+    setStreamRefs([]);
+    setRouteCategory(null);
+    setFailed(null);
+  }, []);
 
   /** 加载侧栏会话列表，并把当前会话对象同步为服务端最新值（标题/活跃时间等）。 */
   const loadSessions = useCallback(async (): Promise<void> => {
@@ -452,11 +479,12 @@ export function ChatPage() {
     }
   }, [toast]);
 
-  /** 打开会话：终止旧流、加载消息、更新当前会话与 URL；过期响应会被序号丢弃。 */
+  /** 打开会话：保留后台流、切换可见流式状态并加载消息；过期响应会被序号丢弃。 */
   const openSession = useCallback(async (session: ChatSession, remember = true) => {
     messagesSeqRef.current += 1;
     const seq = messagesSeqRef.current;
-    stopActiveStream();
+    visibleSessionIdRef.current = session.id;
+    restoreVisibleStream(session.id);
     stickRef.current = true;
     scrollInstantRef.current = true;
     setCurrent(session);
@@ -479,12 +507,13 @@ export function ChatPage() {
     } finally {
       if (messagesSeqRef.current === seq) setLoadingMessages(false);
     }
-  }, [stopActiveStream, syncSessionParam, toast]);
+  }, [restoreVisibleStream, syncSessionParam, toast]);
 
-  /** 回到“新对话”空态：清空当前会话与消息、终止流，并移除地址栏 session 参数。 */
+  /** 回到“新对话”空态：清空当前视图与消息；已有后台流继续运行，但不再展示在空态上。 */
   const clearConversation = useCallback(() => {
     messagesSeqRef.current += 1;
-    stopActiveStream();
+    visibleSessionIdRef.current = null;
+    restoreVisibleStream(null);
     setCurrent(null);
     setMessages([]);
     setLoadError(null);
@@ -495,7 +524,7 @@ export function ChatPage() {
     scrollInstantRef.current = true;
     setMobileSidebarOpen(false);
     syncSessionParam(null);
-  }, [stopActiveStream, syncSessionParam]);
+  }, [restoreVisibleStream, syncSessionParam]);
 
   /** 用返回/优化后的会话对象替换列表与当前会话中的同 ID 项；按字段合并避免丢失未返回字段。 */
   const replaceSession = useCallback((updated: ChatSession) => {
@@ -589,12 +618,18 @@ export function ChatPage() {
   const menuSession = menu ? sessions.find((session) => session.id === menu.sessionId) ?? null : null;
   const menuTitle = menuSession ? formatSessionTitle(menuSession) : "";
   const activeSessionId = current?.id ?? null;
+  // 只有“当前可见会话”确实是流所属会话时，才展示停止/流式气泡；
+  // 切换去查看其他历史时，后台流继续写入 ref，等切回来时再恢复显示。
+  const viewStreaming = streaming && activeStreamSessionRef.current === activeSessionId;
+  const otherStreaming = streaming
+    && activeStreamSessionRef.current !== null
+    && activeStreamSessionRef.current !== activeSessionId;
   const hasStreamingContent = Boolean(
     streamText || streamReasoning || streamRefs.length > 0 || routeCategory,
   );
   const hasConversation = messages.length > 0
     || hasStreamingContent
-    || streaming
+    || viewStreaming
     || Boolean(failed)
     || loadingMessages
     || Boolean(loadError);
@@ -619,7 +654,7 @@ export function ChatPage() {
     const target = endRef.current;
     // 加载中/错误态下没有 endRef，此时不要消耗“瞬时滚动”标记，等消息真正渲染后再定位。
     if (!target) return;
-    const behavior: ScrollBehavior = scrollInstantRef.current || streaming ? "auto" : "smooth";
+    const behavior: ScrollBehavior = scrollInstantRef.current || viewStreaming ? "auto" : "smooth";
     // 按动画帧合并高频流式增量，避免每个 token 都触发布局与滚动计算。
     const frame = requestAnimationFrame(() => {
       if (!stickRef.current) return;
@@ -627,7 +662,7 @@ export function ChatPage() {
       scrollInstantRef.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, streamText, streamReasoning, streaming, failed]);
+  }, [messages, streamText, streamReasoning, viewStreaming, failed]);
 
   // 会话列表变化（如批量/删除后）时，把已不存在的勾选项从批量选择中剔除。
   useEffect(() => {
@@ -878,7 +913,7 @@ export function ChatPage() {
   };
 
   /**
-   * 执行删除（单条或批量）：删除当前会话前先终止其流式生成；
+   * 执行删除（单条或批量）：删除当前会话或后台流所属会话前先终止其流式生成；
    * 成功后更新列表，当前会话被删时优先选中下一条可见会话，否则回到空态；失败保留弹窗并提示。
    */
   const confirmDelete = async (): Promise<void> => {
@@ -890,8 +925,11 @@ export function ChatPage() {
     }
     const isBatch = confirmState.kind === "batch";
     const currentDeleted = Boolean(current && ids.includes(current.id));
+    const streamDeleted = Boolean(
+      activeStreamSessionRef.current && ids.includes(activeStreamSessionRef.current),
+    );
     const nextSession = currentDeleted ? pickNextSession(visibleOrderedSessions, ids) : null;
-    if (currentDeleted) stopActiveStream();
+    if (currentDeleted || streamDeleted) stopActiveStream();
     setConfirmBusy(true);
     try {
       if (isBatch) await generalApi.batch({ ids, action: "delete" });
@@ -990,7 +1028,7 @@ export function ChatPage() {
   };
 
   // ── 新建对话 / 输入框交互 ───────────────────────────────────
-  /** 新建对话：终止当前流并回到空态；真正建会话推迟到首次发送，避免列表出现空会话。 */
+  /** 新建对话：回到空态但保留已有后台流；真正建会话推迟到首次发送，避免列表出现空会话。 */
   const newChat = () => {
     closeMenu();
     exitBatchMode();
@@ -1051,17 +1089,24 @@ export function ChatPage() {
   /** 停止当前生成：先让旧 SSE 回调失效，再 abort；已生成的片段保留在界面上。 */
   const handleStop = () => {
     streamSeqRef.current += 1;
+    activeStreamSessionRef.current = null;
     abort();
   };
 
   /**
    * 发送消息：为空/生成中直接忽略；首次发送自动建会话；随后走 SSE 流式回答。
-   * 关键边界：建会话失败时归还输入内容；切换会话后旧流式事件由 streamSeqRef 丢弃。
+   * 关键边界：建会话失败时归还输入内容；已开始的流在切换会话后继续写入后台 ref。
    */
   const send = async (raw?: string): Promise<void> => {
     const content = (raw ?? draft).trim();
     // 历史消息尚在加载时不允许发送，避免新消息被稍后返回的历史消息覆盖。
-    if (!content || streaming || sendingRef.current || loadingMessages) return;
+    if (!content || sendingRef.current || loadingMessages) return;
+    if (streaming) {
+      if (activeStreamSessionRef.current && activeStreamSessionRef.current !== current?.id) {
+        toast("另一会话正在生成回复，请稍候或先停止");
+      }
+      return;
+    }
     if (!modelId) {
       toast("请先在设置中启用至少一个对话模型");
       return;
@@ -1075,11 +1120,14 @@ export function ChatPage() {
     textRef.current = "";
     reasoningRef.current = "";
     refsRef.current = [];
+    routeRef.current = null;
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
     setRouteCategory(null);
     const seq = ++streamSeqRef.current;
+    const viewSeq = messagesSeqRef.current;
+    let activeSessionId: string | null = null;
 
     try {
       let session = current;
@@ -1094,17 +1142,23 @@ export function ChatPage() {
           return;
         }
         if (!created) return;
-        if (streamSeqRef.current !== seq) {
+        if (streamSeqRef.current !== seq || messagesSeqRef.current !== viewSeq) {
           // 建会话期间用户已切换/新建对话：清理刚建的空会话，避免侧栏留下空“新对话”。
           void generalApi.remove(created.id).catch(() => undefined);
           return;
         }
         setSessions((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
         setCurrent(created);
+        visibleSessionIdRef.current = created.id;
         syncSessionParam(created.id);
         session = created;
       }
       const sessionId = session.id;
+      activeSessionId = sessionId;
+      activeStreamSessionRef.current = sessionId;
+      visibleSessionIdRef.current = sessionId;
+      delete failedRef.current[sessionId];
+      setFailed(null);
 
       setMessages((prev) => [
         ...prev,
@@ -1130,30 +1184,33 @@ export function ChatPage() {
         {
           onEvent: async (event: SseEvent) => {
             if (streamSeqRef.current !== seq) return;
+            const visible = () => visibleSessionIdRef.current === sessionId;
             if (event.type === "route") {
-              setRouteCategory(event.data.category);
+              routeRef.current = event.data.category;
+              if (visible()) setRouteCategory(event.data.category);
               return;
             }
             if (event.type === "delta") {
               textRef.current += event.data.content;
-              setStreamText(textRef.current);
+              if (visible()) setStreamText(textRef.current);
               return;
             }
             if (event.type === "reasoning") {
               reasoningRef.current += event.data.content;
-              setStreamReasoning(reasoningRef.current);
+              if (visible()) setStreamReasoning(reasoningRef.current);
               return;
             }
             if (event.type === "reference") {
               // 同一引用 ID 只保留最新一条，避免重复事件把标签堆叠。
               const next = [...refsRef.current.filter((item) => item.id !== event.data.id), event.data];
               refsRef.current = next;
-              setStreamRefs(next);
+              if (visible()) setStreamRefs(next);
               return;
             }
             if (event.type === "error") {
               toast(event.data.message);
-              setFailed(content);
+              failedRef.current[sessionId] = content;
+              if (visible()) setFailed(content);
               return;
             }
             if (event.type === "done") {
@@ -1165,11 +1222,11 @@ export function ChatPage() {
               try {
                 const list = await generalApi.messages(sessionId);
                 if (streamSeqRef.current !== seq) return;
-                setMessages(list);
+                if (visible()) setMessages(list);
               } catch {
                 if (streamSeqRef.current !== seq) return;
                 // 回读失败时用流式内容兜底，至少不让用户丢掉已经生成的回答。
-                if (finalText) {
+                if (finalText && visible()) {
                   setMessages((prev) => [...prev, {
                     id: messageId ?? `local-${Date.now()}`,
                     role: "assistant",
@@ -1187,24 +1244,32 @@ export function ChatPage() {
               textRef.current = "";
               reasoningRef.current = "";
               refsRef.current = [];
-              setStreamText("");
-              setStreamReasoning("");
-              setStreamRefs([]);
-              setRouteCategory(null);
-              setFailed(null);
-              setLoadingMessages(false);
+              routeRef.current = null;
+              delete failedRef.current[sessionId];
+              if (visible()) {
+                setStreamText("");
+                setStreamReasoning("");
+                setStreamRefs([]);
+                setRouteCategory(null);
+                setFailed(null);
+                setLoadingMessages(false);
+              }
               void loadSessions();
             }
           },
           onError: (message) => {
             if (streamSeqRef.current !== seq) return;
             toast(message);
-            setFailed(content);
+            failedRef.current[sessionId] = content;
+            if (visibleSessionIdRef.current === sessionId) setFailed(content);
           },
         },
       );
     } finally {
       sendingRef.current = false;
+      if (activeSessionId && activeStreamSessionRef.current === activeSessionId) {
+        activeStreamSessionRef.current = null;
+      }
     }
   };
 
@@ -1601,7 +1666,7 @@ export function ChatPage() {
                         </div>
                       ) : null}
 
-                      {streaming && !hasStreamingContent ? (
+                      {viewStreaming && !hasStreamingContent ? (
                         <div className="gc-msg gc-msg-assistant">
                           <span className="gc-ai-mark" aria-hidden="true"><Icon name="logo" logo /></span>
                           <div className="gc-ai-body">
@@ -1612,7 +1677,7 @@ export function ChatPage() {
                         </div>
                       ) : null}
 
-                      {failed && !streaming ? (
+                      {failed && !viewStreaming ? (
                         <div className="gc-msg gc-msg-assistant">
                           <span className="gc-ai-mark" aria-hidden="true"><Icon name="logo" logo /></span>
                           <div className="gc-ai-body">
@@ -1674,7 +1739,7 @@ export function ChatPage() {
                   </button>
                   {thinkingHint ? <span className="gc-tool-hint">{thinkingHint}</span> : null}
                   <span className="gc-tool-grow" />
-                  {streaming ? (
+                  {viewStreaming ? (
                     <button
                       type="button"
                       className="gc-stop-btn"
@@ -1684,6 +1749,19 @@ export function ChatPage() {
                     >
                       <Icon name="x" />停止
                     </button>
+                  ) : otherStreaming ? (
+                    <>
+                      <span className="gc-tool-hint" title="另一会话正在生成回复">另一会话生成中…</span>
+                      <button
+                        type="button"
+                        className="gc-stop-btn"
+                        aria-label="停止后台生成"
+                        title="停止后台生成"
+                        onClick={handleStop}
+                      >
+                        <Icon name="x" />停止
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"

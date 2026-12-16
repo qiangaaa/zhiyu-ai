@@ -180,8 +180,12 @@ export function AppChatPage() {
   // 流式思考过程同样放 ref，避免闭包读到旧值。
   const reasoningRef = useRef("");
   const refsRef = useRef<MessageReferenceItem[]>([]);
-  // 当前流归属的会话；切换或删除会话后据此丢弃迟到的流事件。
+  // 当前流归属的会话；停止/删除会话后据此丢弃迟到事件，切换会话时保留后台流。
   const streamSessionRef = useRef<string | null>(null);
+  /** 当前正在查看的会话；后台流事件只在该会话可见时更新界面状态。 */
+  const visibleSessionIdRef = useRef<string | null>(null);
+  /** 按会话保存失败状态，切回后台流所属会话时恢复重试入口。 */
+  const failedRef = useRef<Record<string, string>>({});
   // 消息请求序号；快速切换会话时只接受最后一次响应。
   const messagesReqRef = useRef(0);
   // 初始加载序号；路由切换或重复加载时丢弃过期响应。
@@ -269,6 +273,12 @@ export function AppChatPage() {
           ? "当前模型不支持深度思考"
           : "";
   const composerStatusHint = loadError || isDraft || !assistant ? composerHint : (thinkingHint || composerHint);
+  const activeSessionId = current?.id ?? null;
+  // 切换会话时后台流归属不变；只有当前可见会话恰好是流所属会话才展示流式内容。
+  const viewStreaming = streaming && streamSessionRef.current === activeSessionId;
+  const otherStreaming = streaming
+    && streamSessionRef.current !== null
+    && streamSessionRef.current !== activeSessionId;
 
   // 模型切换/加载后若当前模型不支持思考，自动关闭开关，避免发送必失败请求。
   useEffect(() => {
@@ -284,19 +294,35 @@ export function AppChatPage() {
     return groupSessions(visible);
   }, [sessions, search]);
 
-  /** 清空流式临时态（文本、引用、失败提示）并断开当前请求；切换/新建/删除会话前调用。 */
+  /** 清空流式临时态（文本、引用、失败提示）并断开当前请求；停止、删除或重新加载前调用。 */
   const resetStream = useCallback(() => {
     streamSessionRef.current = null;
     abort();
     textRef.current = "";
     reasoningRef.current = "";
     refsRef.current = [];
+    failedRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
     setFailed(null);
     setLoadingMessages(false);
   }, [abort]);
+
+  /** 切换会话时只恢复/清空可见的流式状态，后台流的 ref 缓冲保持不动。 */
+  const restoreVisibleStream = useCallback((sessionId: string | null) => {
+    if (sessionId && streamSessionRef.current === sessionId) {
+      setStreamText(textRef.current);
+      setStreamReasoning(reasoningRef.current);
+      setStreamRefs(refsRef.current);
+      setFailed(failedRef.current[sessionId] ?? null);
+      return;
+    }
+    setStreamText("");
+    setStreamReasoning("");
+    setStreamRefs([]);
+    setFailed(null);
+  }, []);
 
   /** 拉取并刷新会话列表：同步当前会话的标题/活跃时间，若已不存在则清空选中。 */
   const refreshSessions = useCallback(async (): Promise<ChatSession[] | null> => {
@@ -395,6 +421,7 @@ export function AppChatPage() {
       setModels(models);
       setThinking(initialThinking);
       setSessions(sorted);
+      visibleSessionIdRef.current = sorted[0]?.id ?? null;
       setCurrent(sorted[0] ?? null);
       setMessages(firstMessages);
     } catch (error) {
@@ -405,10 +432,11 @@ export function AppChatPage() {
     }
   }, [appId, resetStream, toast]);
 
-  /** 打开历史会话：断开旧流、清空消息后加载该会话消息，并同步刷新列表。 */
+  /** 打开历史会话：保留后台流，只切换可见流式状态并加载该会话消息。 */
   const openSession = async (session: ChatSession) => {
-    resetStream();
     messagesReqRef.current += 1;
+    visibleSessionIdRef.current = session.id;
+    restoreVisibleStream(session.id);
     setCurrent(session);
     setMessages([]);
     setHistoryOpen(false);
@@ -429,9 +457,10 @@ export function AppChatPage() {
     creatingRef.current = true;
     setCreating(true);
     try {
-      resetStream();
       messagesReqRef.current += 1;
       const session = await sessionApi.create(appId);
+      visibleSessionIdRef.current = session.id;
+      restoreVisibleStream(session.id);
       setMessages([]);
       setCurrent(session);
       setHistoryOpen(false);
@@ -458,7 +487,13 @@ export function AppChatPage() {
   const send = async (raw?: string) => {
     const content = (raw ?? draft).trim();
     // 消息加载中或正在创建会话时先不发送，避免与服务端回读/新建结果互相覆盖。
-    if (!content || streaming || loadingMessages || creatingRef.current) return;
+    if (!content || loadingMessages || creatingRef.current) return;
+    if (streaming) {
+      if (streamSessionRef.current && streamSessionRef.current !== current?.id) {
+        toast("另一会话正在生成回复，请稍候或先停止");
+      }
+      return;
+    }
     if (!appId || !isPublished) {
       toast("应用尚未发布，暂时无法发送消息");
       return;
@@ -470,8 +505,10 @@ export function AppChatPage() {
       if (!target) return;
     }
     const sessionId = target.id;
-    // 记录本轮流归属，切换/删除会话后丢弃迟到的 SSE 事件。
+    // 记录本轮流归属，停止或删除会话后丢弃迟到的 SSE 事件。
     streamSessionRef.current = sessionId;
+    visibleSessionIdRef.current = sessionId;
+    delete failedRef.current[sessionId];
     setDraft("");
     setFailed(null);
     textRef.current = "";
@@ -498,33 +535,39 @@ export function AppChatPage() {
       (signal) => sessionApi.chat(sessionId, { content, enable_thinking: thinking }, signal),
       {
         onEvent: async (event: SseEvent) => {
-          // 会话已切换/删除时丢弃旧流事件，避免内容串到新会话。
+          // 停止或删除会话时丢弃旧流事件；正常切换会话时保留后台流。
           if (streamSessionRef.current !== sessionId) return;
+          const visible = () => visibleSessionIdRef.current === sessionId;
           if (event.type === "delta") {
             textRef.current += event.data.content;
-            setStreamText(textRef.current);
+            if (visible()) setStreamText(textRef.current);
           } else if (event.type === "reasoning") {
             reasoningRef.current += event.data.content;
-            setStreamReasoning(reasoningRef.current);
+            if (visible()) setStreamReasoning(reasoningRef.current);
           } else if (event.type === "reference") {
             refsRef.current = [...refsRef.current, event.data];
-            setStreamRefs(refsRef.current);
+            if (visible()) setStreamRefs(refsRef.current);
           } else if (event.type === "error") {
             toast(event.data.message);
-            setFailed(content);
+            failedRef.current[sessionId] = content;
             // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
-            setStreamText("");
-            setStreamReasoning("");
+            textRef.current = "";
             reasoningRef.current = "";
-            setStreamRefs([]);
+            refsRef.current = [];
+            if (visible()) {
+              setFailed(content);
+              setStreamText("");
+              setStreamReasoning("");
+              setStreamRefs([]);
+            }
           } else if (event.type === "done") {
             // 以服务端落库结果为准回读，避免本地闭包丢内容/引用。
             try {
               const list = await sessionApi.messages(sessionId);
-              if (streamSessionRef.current === sessionId) setMessages(list);
+              if (streamSessionRef.current === sessionId && visible()) setMessages(list);
             } catch {
               // 回读失败时退化为本地追加，保住已显示内容。
-              if (streamSessionRef.current === sessionId && textRef.current) {
+              if (streamSessionRef.current === sessionId && visible() && textRef.current) {
                 setMessages((prev) => [...prev, {
                   id: event.data.message_id ?? `local-${Date.now()}`,
                   role: "assistant",
@@ -539,27 +582,38 @@ export function AppChatPage() {
               }
             }
             if (streamSessionRef.current === sessionId) {
-              setFailed(null);
-              setStreamText("");
-              setStreamReasoning("");
+              textRef.current = "";
               reasoningRef.current = "";
-              setStreamRefs([]);
-              // 首轮问答后标题/活跃时间可能更新，结束后刷新历史列。
-              void refreshSessions();
+              refsRef.current = [];
+              delete failedRef.current[sessionId];
+              if (visible()) {
+                setFailed(null);
+                setStreamText("");
+                setStreamReasoning("");
+                setStreamRefs([]);
+              }
             }
+            // 首轮问答后标题/活跃时间可能更新；后台会话也需要刷新历史列。
+            void refreshSessions();
           }
         },
         onError: (message) => {
           if (streamSessionRef.current !== sessionId) return;
           toast(message);
-          setFailed(content);
-          setStreamText("");
-          setStreamReasoning("");
+          failedRef.current[sessionId] = content;
+          textRef.current = "";
           reasoningRef.current = "";
-          setStreamRefs([]);
+          refsRef.current = [];
+          if (visibleSessionIdRef.current === sessionId) {
+            setFailed(content);
+            setStreamText("");
+            setStreamReasoning("");
+            setStreamRefs([]);
+          }
         },
       },
     );
+    if (streamSessionRef.current === sessionId) streamSessionRef.current = null;
   };
 
   /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免出现两条相同问题（C4）。 */
@@ -684,6 +738,7 @@ export function AppChatPage() {
     if (!deleteTarget || deleting) return;
     const target = deleteTarget;
     const wasCurrent = current?.id === target.id;
+    const streamDeleted = streamSessionRef.current === target.id;
     const oldIndex = sessions.findIndex((item) => item.id === target.id);
     setDeleting(true);
     try {
@@ -691,9 +746,11 @@ export function AppChatPage() {
       setDeleteTarget(null);
       // 先在本地移除，刷新失败时也不会继续展示已删除会话。
       setSessions((prev) => prev.filter((item) => item.id !== target.id));
-      if (wasCurrent) {
-        // 先中断流并清空已删会话内容，避免删除后仍显示旧消息。
+      if (wasCurrent || streamDeleted) {
+        // 删除当前会话或后台流所属会话时，先中断流并清空流式内容。
         resetStream();
+      }
+      if (wasCurrent) {
         messagesReqRef.current += 1;
         setMessages([]);
         setLoadingMessages(true);
@@ -706,10 +763,14 @@ export function AppChatPage() {
           ? remaining[Math.min(Math.max(oldIndex, 0), remaining.length - 1)]
           : null;
         if (next) {
+          visibleSessionIdRef.current = next.id;
+          restoreVisibleStream(next.id);
           setCurrent(next);
           stickRef.current = true;
           await loadMessages(next.id);
         } else {
+          visibleSessionIdRef.current = null;
+          restoreVisibleStream(null);
           setCurrent(null);
           setLoadingMessages(false);
         }
@@ -769,7 +830,7 @@ export function AppChatPage() {
       if (stickRef.current) el.scrollTop = el.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, streamReasoning, streamRefs, streamText, streaming]);
+  }, [messages, streamReasoning, streamRefs, streamText, viewStreaming]);
 
   useEffect(() => {
     // 打开改名弹窗时聚焦并全选输入框，方便直接输入新名称。
@@ -1009,7 +1070,7 @@ export function AppChatPage() {
               <span className="ac-spinner" aria-hidden="true" />
               {loading ? "正在加载应用…" : "正在加载消息…"}
             </div>
-          ) : messages.length === 0 && !streaming && !failed ? (
+          ) : messages.length === 0 && !viewStreaming && !failed ? (
             <div className="ac-empty">
               <span className="ac-empty-ico" aria-hidden="true"><Icon name="bot" size="lg" /></span>
               <h2>{appName}</h2>
@@ -1050,13 +1111,13 @@ export function AppChatPage() {
                 <div className="ac-msg ac-msg-ai">
                   <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                   <div className="ac-ai-body">
-                    {streamReasoning ? <ReasoningBlock text={streamReasoning} defaultOpen live={streaming} /> : null}
+                    {streamReasoning ? <ReasoningBlock text={streamReasoning} defaultOpen live={viewStreaming} /> : null}
                     {streamText ? <div className="ac-md"><MarkdownText text={streamText} /></div> : null}
                     <SourceChips references={streamRefs} />
                   </div>
                 </div>
               ) : null}
-              {streaming && !streamText && !streamReasoning && streamRefs.length === 0 ? (
+              {viewStreaming && !streamText && !streamReasoning && streamRefs.length === 0 ? (
                 <div className="ac-msg ac-msg-ai">
                   <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                   <div className="ac-ai-body">
@@ -1064,7 +1125,7 @@ export function AppChatPage() {
                   </div>
                 </div>
               ) : null}
-              {failed && !streaming ? (
+              {failed && !viewStreaming ? (
                 <div className="ac-msg ac-msg-ai">
                   <span className="ac-ai-mark" aria-hidden="true"><Icon name="logo" size="sm" logo /></span>
                   <div className="ac-ai-body">
@@ -1109,10 +1170,17 @@ export function AppChatPage() {
                 </button>
                 <span className="ac-composer-hint">{composerStatusHint}</span>
               </div>
-              {streaming ? (
+              {viewStreaming ? (
                 <button type="button" className="ac-stop" onClick={handleStop} title="停止生成">
                   <span className="ac-stop-square" aria-hidden="true" />停止
                 </button>
+              ) : otherStreaming ? (
+                <>
+                  <span className="ac-composer-hint" title="另一会话正在生成回复">另一会话生成中…</span>
+                  <button type="button" className="ac-stop" onClick={handleStop} title="停止后台生成">
+                    <span className="ac-stop-square" aria-hidden="true" />停止
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"

@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
+import katex from "katex";
+import "katex/dist/katex.min.css";
 import "./markdown.css";
 
 /**
  * 轻量 Markdown 渲染：标题、粗体、行内代码、链接、图片、列表、表格、代码块。
  *
- * 刻意不使用 dangerouslySetInnerHTML——输出全部是 React 节点，天然防 XSS。
+ * 除 KaTeX 渲染出的公式 HTML 外刻意不使用 dangerouslySetInnerHTML——其余输出
+ * 全部是 React 节点，天然防 XSS；公式渲染关闭 trust 且不允许 raw HTML。
  * 流式过程中未闭合的 ** / ` / 图片语法会按原文显示；表格只有在表头+分隔行
  * 都到达后才渲染，随后逐行补齐单元格，不会报错。
  */
@@ -30,10 +33,37 @@ function parseLink(token: string): { label: string; url: string } | null {
   return match ? { label: match[1], url: match[2] } : null;
 }
 
+/**
+ * 用 KaTeX 把 LaTeX 数学公式转成安全 HTML。
+ *
+ * 模型输出可能包含中文 \text{} 或未闭合公式；strict ignore + throwOnError=false
+ * 让公式尽量显示，异常时退化为原文代码，不能让整条消息渲染失败。
+ */
+function renderMath(tex: string, displayMode: boolean, key: string): ReactNode {
+  const source = tex.trim();
+  if (!source) return null;
+  try {
+    const html = katex.renderToString(source, {
+      displayMode,
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+    });
+    if (displayMode) {
+      return <div key={key} className="md-math-block" dangerouslySetInnerHTML={{ __html: html }} />;
+    }
+    return <span key={key} className="md-math-inline" dangerouslySetInnerHTML={{ __html: html }} />;
+  } catch {
+    return displayMode
+      ? <pre key={key} className="md-code-block"><code>{source}</code></pre>
+      : <code key={key} className="md-inline-code">{source}</code>;
+  }
+}
+
 /** 解析行内标记：图片、链接、**粗体**、`代码`、模型表格里常见的 <br> 换行。 */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|<br\s*\/?>)/gi;
+  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+?\$|<br\s*\/?>)/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -71,6 +101,8 @@ function renderInline(text: string): ReactNode[] {
       }
     } else if (/^<br\s*\/?>$/i.test(token)) {
       nodes.push(<br key={key++} />);
+    } else if (token.startsWith("$")) {
+      nodes.push(renderMath(token.slice(1, -1), false, `math-${key++}`));
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else {
@@ -195,6 +227,36 @@ export function MarkdownText({ text }: { text: string }) {
           <code>{codeLines.join("\n")}</code>
         </pre>,
       );
+      continue;
+    }
+
+    // 块级公式：支持单行 $$...$$，也支持跨行 $$ 包裹；流式未闭合时也先尝试渲染。
+    const inlineBlockMath = /^\$\$(.*?)\$\$\s*$/.exec(trimmed);
+    if (inlineBlockMath) {
+      flushParagraph(); flushList();
+      blocks.push(renderMath(inlineBlockMath[1], true, `math-${blocks.length}`));
+      continue;
+    }
+    if (trimmed.startsWith("$$")) {
+      flushParagraph(); flushList();
+      const mathLines: string[] = [trimmed.slice(2)];
+      i++;
+      while (i < lines.length && !lines[i].trim().endsWith("$$")) {
+        mathLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) {
+        const closing = lines[i].trim();
+        mathLines.push(closing.slice(0, -2));
+      }
+      blocks.push(renderMath(mathLines.join("\n"), true, `math-${blocks.length}`));
+      continue;
+    }
+
+    // 独立分隔线：Markdown 的 --- / *** / ___ 不应按普通段落露出原文。
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushParagraph(); flushList();
+      blocks.push(<hr key={`hr-${blocks.length}`} className="md-hr" />);
       continue;
     }
 

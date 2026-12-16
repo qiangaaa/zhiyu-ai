@@ -14,3 +14,11 @@
 .md-code-block code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;color:inherit;background:transparent;border:0;padding:0;font-size:inherit}
 .md-code-block::-webkit-scrollbar{height:8px}
 .md-code-block::-webkit-scrollbar-thumb{background:#3a4a6a;border-radius:99px}
+.md-math-inline{display:inline-block;vertical-align:middle;max-width:100%}
+.md-math-inline .katex{font-size:1em}
+.md-math-block{margin:12px 0;padding:10px 12px;overflow-x:auto;overflow-y:hidden;background:#f8faff;border:1px solid #e3ebf7;border-radius:10px;scrollbar-width:thin;scrollbar-color:rgba(120,135,165,.3) transparent}
+.md-math-block .katex-display{margin:0}
+.md-math-block .katex{font-size:1.05em}
+.md-math-block::-webkit-scrollbar{height:8px}
+.md-math-block::-webkit-scrollbar-thumb{background:rgba(120,135,165,.3);border-radius:99px}
+.md-hr{border:0;border-top:1px solid #d7e0ef;margin:14px 0}
