@@ -1573,34 +1573,56 @@
   align-items: center;
   gap: 5px;
   font-size: 10.5px;
-  font-weight: 500;
-  color: #6d54e8;
-  background: #f7f5ff;
-  border: 1px solid #eeeaff;
+  font-weight: 600;
+  color: #4f5c73;
+  background: #fff;
+  border: 1px solid #d7dce8;
   white-space: nowrap;
-  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
 
 .gc-tool-pill:hover:not(:disabled) {
-  border-color: #ded7ff;
-  background: #fbfaff;
+  border-color: #c3cde2;
+  background: #f6f8fc;
+  color: #34425f;
 }
 
 .gc-tool-pill.on {
-  background: #efeaff;
-  border-color: #d9d0ff;
-  color: #5a41d8;
-  box-shadow: inset 0 0 0 1px rgba(109, 84, 232, 0.12);
+  background: linear-gradient(135deg, #6a5cf0 0%, #5a44e0 100%);
+  border-color: #5a44e0;
+  color: #fff;
+  font-weight: 650;
+  box-shadow: 0 6px 14px rgba(90, 68, 224, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.gc-tool-pill.on:hover:not(:disabled) {
+  background: linear-gradient(135deg, #6052ec 0%, #503bdc 100%);
+  border-color: #503bdc;
+  color: #fff;
+  transform: translateY(-1px);
 }
 
 .gc-tool-pill:disabled {
-  opacity: 0.55;
+  background: #f3f4f8;
+  border-color: #e6e9f0;
+  color: #98a2b3;
+  opacity: 0.7;
   cursor: not-allowed;
 }
 
 .gc-tool-pill .icon {
   width: 12px;
   height: 12px;
+  color: #6d54e8;
+}
+
+.gc-tool-pill.on .icon {
+  color: #fff;
+}
+
+.gc-tool-pill:focus-visible {
+  outline: 2px solid rgba(109, 84, 232, 0.45);
+  outline-offset: 2px;
 }
 
 .gc-tool-hint {
