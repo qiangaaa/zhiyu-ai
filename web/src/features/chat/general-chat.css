@@ -762,10 +762,14 @@
   display: flex;
   position: relative;
   overflow: hidden;
+  margin: 10px 12px 12px 10px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
   background:
     linear-gradient(180deg, rgba(248, 251, 255, 0.16) 0%, rgba(233, 242, 255, 0.06) 55%, rgba(217, 232, 255, 0.12) 100%),
     url("/assets/chat-sky.svg") center / cover no-repeat;
   background-color: #dce9ff;
+  box-shadow: 0 14px 36px rgba(8, 20, 52, 0.2);
 }
 
 .gc-main::before {
@@ -1515,11 +1519,11 @@
 }
 
 .gc-composer {
-  border-radius: 19px;
+  border-radius: 24px;
   padding: 12px 14px 10px;
-  background: #fff;
-  border: 1px solid rgba(223, 229, 242, 0.98);
-  box-shadow: 0 14px 38px rgba(38, 56, 110, 0.09), 0 2px 6px rgba(16, 24, 40, 0.03);
+  background: #fbfdff;
+  border: 1px solid rgba(204, 219, 244, 0.82);
+  box-shadow: 0 10px 28px rgba(38, 56, 110, 0.1), 0 2px 6px rgba(16, 24, 40, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transition: border-color 0.18s, box-shadow 0.18s;
 }
 
