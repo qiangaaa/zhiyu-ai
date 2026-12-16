@@ -14,16 +14,16 @@
   display: block;
 }
 
-.gc-sky-star {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: gc-sky-twinkle 6s ease-in-out infinite;
-}
-
+.gc-sky-star,
 .gc-sky-node {
   transform-box: fill-box;
   transform-origin: center;
-  animation: gc-sky-node 5.2s ease-in-out infinite;
+  animation-name: gc-sky-drift, gc-sky-twinkle;
+  animation-timing-function: ease-in-out, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  animation-direction: alternate, normal;
+  animation-duration: var(--sky-drift-duration, 16s), var(--sky-twinkle-duration, 6s);
+  animation-delay: var(--sky-drift-delay, 0s), var(--sky-twinkle-delay, 0s);
 }
 
 .gc-sky-glow {
@@ -47,21 +47,6 @@
   animation-delay: -6s;
 }
 
-.gc-sky-constellation-base {
-  fill: none;
-  stroke: rgba(127, 155, 240, 0.28);
-  stroke-width: 1;
-}
-
-.gc-sky-constellation-flow {
-  fill: none;
-  stroke: rgba(124, 154, 255, 0.7);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-dasharray: 4 11;
-  animation: gc-sky-flow 13s linear infinite;
-}
-
 @keyframes gc-sky-twinkle {
   0%,
   100% {
@@ -72,13 +57,13 @@
   }
 }
 
-@keyframes gc-sky-node {
+@keyframes gc-sky-drift {
   0%,
   100% {
-    opacity: 0.95;
+    transform: translate(0, 0);
   }
   50% {
-    opacity: 0.58;
+    transform: translate(var(--sky-drift-x, 4px), var(--sky-drift-y, -3px));
   }
 }
 
@@ -93,17 +78,10 @@
   }
 }
 
-@keyframes gc-sky-flow {
-  to {
-    stroke-dashoffset: -120;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .gc-sky-star,
   .gc-sky-node,
-  .gc-sky-glow,
-  .gc-sky-constellation-flow {
+  .gc-sky-glow {
     animation: none;
   }
 

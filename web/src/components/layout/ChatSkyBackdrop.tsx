@@ -59,14 +59,7 @@ const SKY_DUST: SkyStar[] = Array.from({ length: 24 }, (_, index) => ({
   color: index % 3 === 0 ? "#ffffff" : "#9ab5ff",
 }));
 
-/** 三条星座连线；与静态 SVG 的构图一致，但线条与星点改为动态渲染。 */
-const SKY_CONSTELLATIONS = [
-  { path: "M1120 150 L1190 126 L1262 170 L1322 138", delay: 0 },
-  { path: "M240 580 L308 552 L368 590 L430 558", delay: 4.2 },
-  { path: "M900 720 L968 694 L1034 726", delay: 7.4 },
-];
-
-/** 星座节点上的亮星：比普通星点更大更亮，与连线同步呼吸。 */
+/** 少量亮星：比普通星点更大更亮，用于拉开星点的层次。 */
 const SKY_NODES = [
   { x: 1120, y: 150 },
   { x: 1190, y: 126 },
@@ -119,21 +112,14 @@ export function ChatSkyBackdrop() {
           <circle className="gc-sky-glow gc-sky-glow-mid" cx="720" cy="400" r="560" fill="url(#gc-sky-glow-mid)" />
         </g>
 
-        <g className="gc-sky-constellations">
-          {SKY_CONSTELLATIONS.map((line) => (
-            <g key={line.path}>
-              <path d={line.path} className="gc-sky-constellation-base" />
-              <path
-                d={line.path}
-                className="gc-sky-constellation-flow"
-                style={{ animationDelay: `${line.delay}s` }}
-              />
-            </g>
-          ))}
-        </g>
-
         <g className="gc-sky-stars">
-          {[...SKY_STARS, ...SKY_DUST].map((star) => (
+          {[...SKY_STARS, ...SKY_DUST].map((star, index) => {
+            // 每颗星使用确定但各不相同的漂移方向/周期，避免整片星点同时移动。
+            const driftX = ((index % 5) - 2) * 2.4;
+            const driftY = ((index % 7) - 3) * 1.8;
+            const driftDuration = 11 + (index % 6) * 2.2;
+            const driftDelay = (index % 5) * 0.75;
+            return (
             <circle
               key={`${star.x}-${star.y}`}
               cx={star.x}
@@ -143,12 +129,20 @@ export function ChatSkyBackdrop() {
               className="gc-sky-star"
               style={{
                 "--sky-op": star.opacity,
-                animationDelay: `${star.delay}s`,
-                animationDuration: `${star.duration}s`,
+                "--sky-drift-x": `${driftX}px`,
+                "--sky-drift-y": `${driftY}px`,
+                "--sky-twinkle-duration": `${star.duration}s`,
+                "--sky-twinkle-delay": `${star.delay}s`,
+                "--sky-drift-duration": `${driftDuration}s`,
+                "--sky-drift-delay": `${driftDelay}s`,
               } as CSSProperties}
             />
-          ))}
-          {SKY_NODES.map((node) => (
+            );
+          })}
+          {SKY_NODES.map((node, index) => {
+            const driftX = ((index % 3) - 1) * 1.8;
+            const driftY = ((index % 4) - 1.5) * 1.5;
+            return (
             <circle
               key={`node-${node.x}-${node.y}`}
               cx={node.x}
@@ -156,8 +150,18 @@ export function ChatSkyBackdrop() {
               r="2.2"
               fill="#ffffff"
               className="gc-sky-node"
+              style={{
+                "--sky-op": 0.95,
+                "--sky-drift-x": `${driftX}px`,
+                "--sky-drift-y": `${driftY}px`,
+                "--sky-twinkle-duration": `${4.8 + (index % 4) * 0.7}s`,
+                "--sky-twinkle-delay": `${(index % 5) * 0.6}s`,
+                "--sky-drift-duration": `${13 + (index % 5) * 2}s`,
+                "--sky-drift-delay": `${(index % 4) * 0.9}s`,
+              } as CSSProperties}
             />
-          ))}
+            );
+          })}
         </g>
       </svg>
     </div>
