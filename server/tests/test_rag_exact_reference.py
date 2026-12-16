@@ -38,10 +38,11 @@ def _category(db, name: str, kb_id: str):
     return db.get(GeneralKbCategory, row.id)
 
 
-def _kb(db, name: str) -> KnowledgeBase:
-    _ensure_system(db)
+def _kb(db, name: str, owner_id: str = SYSTEM_ID) -> KnowledgeBase:
+    if owner_id == SYSTEM_ID:
+        _ensure_system(db)
     kb = KnowledgeBase(
-        owner_id=SYSTEM_ID, name=name,
+        owner_id=owner_id, name=name,
         embedding_model=settings.embedding_model_name, embedding_dim=settings.embedding_dim,
     )
     db.add(kb)
@@ -131,3 +132,40 @@ def test_exact_hit_counts_as_retrieval_evidence(monkeypatch):
     monkeypatch.setattr(settings, "retrieval_min_score", 0.8)
     exact = SearchHit("c1", "d1", "第五百七十七条 合同解除。", None, 1.2, "exact", None)
     assert retrieval_service.should_abstain([exact]) is False
+
+
+def test_retrieval_search_endpoint_prefers_exact_article(client, seeded_admin, monkeypatch):
+    """个人工坊知识库检索测试接口同样走精确条文直查，首条为同书同条文。"""
+    h = {
+        "Authorization": "Bearer " + client.post("/api/v1/auth/login", json={
+            "username": seeded_admin["username"], "password": seeded_admin["password"],
+        }).json()["data"]["access_token"],
+    }
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "个人工坊法规库", seeded_admin["id"])
+        wrong_ids = _add_doc(db, kb, "其他法律.pdf", ["第五百七十七条 其他法律条文。"])
+        _add_doc(
+            db, kb, "中华人民共和国民法典.pdf",
+            ["第五百七十六条 合同变更。", "第五百七十七条 当事人可以解除合同。"],
+        )
+    finally:
+        db.close()
+        gen.close()
+
+    async def fake_embed(texts):
+        return [[0.1] * settings.embedding_dim for _ in texts]
+
+    wrong_hit = SearchHit(wrong_ids[0], "wrong-doc", "第五百七十七条 其他法律条文。", 1, 0.99, "cosine", 0.99)
+    monkeypatch.setattr(settings, "hybrid_enabled", False)
+    monkeypatch.setattr(settings, "rerank_enabled", False)
+    monkeypatch.setattr(retrieval_service.embedding, "embed_texts", fake_embed)
+    monkeypatch.setattr(retrieval_service.vector_store, "search", lambda *_a, **_k: [wrong_hit])
+    response = client.post("/api/v1/retrieval/search", headers=h, json={
+        "kb_id": kb.id, "query": "《中华人民共和国民法典》第五百七十七条", "top_k": 3,
+    })
+    assert response.status_code == 200, response.text
+    hits = response.json()["data"]
+    assert hits and hits[0]["score_kind"] == "exact"
+    assert "当事人可以解除合同" in hits[0]["content"]
+    assert 0 <= hits[0]["score"] <= 1

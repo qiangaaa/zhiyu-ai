@@ -97,8 +97,9 @@ def _exact_article_hits(
         found = wanted & set(query_rewrite.article_numbers(row.content))
         if not found:
             continue
-        # 直查命中本身是可解释的强证据；带书名匹配的文档再略高一点。
-        score = 1.0 + 0.1 * len(found) + (0.2 if matched_docs else 0.0)
+        # 直查命中本身是可解释的强证据；分数量纲仍保持在 0~1，便于检索调试
+        # 页与既有接口契约兼容（score_kind=exact 表示不是余弦分）。
+        score = min(0.99, 0.9 + 0.05 * len(found) + (0.02 if matched_docs else 0.0))
         hits.append(SearchHit(
             chunk_id=row.id,
             document_id=row.document_id,

@@ -91,6 +91,7 @@ const SCORE_KIND_LABEL: Record<string, string> = {
   bm25: "BM25",
   rrf: "RRF 融合",
   rerank: "重排",
+  exact: "精确匹配",
 };
 /** 文件扩展名 -> 展示用文件类型。 */
 const EXT_LABELS: Record<string, string> = {

@@ -215,7 +215,7 @@ export interface RetrievalHit {
   content: string;
   page_no: number | null;
   score: number;
-  score_kind?: "cosine" | "bm25" | "rrf" | "rerank";
+  score_kind?: "cosine" | "bm25" | "rrf" | "rerank" | "exact";
 }
 
 export type SystemNoticeCategory = "update" | "patch" | "maintenance" | "info";
