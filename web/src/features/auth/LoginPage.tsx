@@ -28,7 +28,7 @@ export function LoginPage() {
   };
   return <div className="auth-page">
     <div className="auth-visual">
-      <div className="auth-brand"><span className="brand-mark"><Icon name="logo" size="sm" logo /></span>翊鸣</div>
+      <div className="auth-brand"><img className="auth-brand-logo" src="/assets/brand-logo.png" alt="云翼天衡 · 翊鸣" /></div>
       <div className="auth-hero">
         <h1>让每个想法，<br />都有<em>专属的智能助手</em></h1>
         <p>本地部署、离线可用。用你的文档搭建懂业务的专业助手，或直接开始一场高质量对话。</p>

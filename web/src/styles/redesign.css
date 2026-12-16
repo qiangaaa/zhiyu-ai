@@ -49,6 +49,27 @@
   box-shadow: 0 8px 18px rgba(46, 77, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 .ws-brand-mark .icon { width: 18px; height: 18px; }
+.ws-brand-logo {
+  display: block;
+  width: auto;
+  height: 42px;
+  max-width: 210px;
+  object-fit: contain;
+}
+.brand-logo {
+  display: block;
+  width: auto;
+  height: 34px;
+  max-width: 190px;
+  object-fit: contain;
+}
+.auth-brand-logo {
+  display: block;
+  width: auto;
+  height: 46px;
+  max-width: 240px;
+  object-fit: contain;
+}
 .ws-nav-divider { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.13); margin: 0 10px 0 6px; }
 .ws-nav { display: flex; align-items: center; gap: 4px; }
 .ws-nav-item {
@@ -152,6 +173,13 @@
 .ws-topbar-chat .ws-icon-btn { color: rgba(255, 255, 255, 0.88); }
 .ws-topbar-chat .ws-icon-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
 .ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #2b3c66; }
+
+@media (max-width: 720px) {
+  .ws-brand-logo {
+    height: 32px;
+    max-width: 150px;
+  }
+}
 
 /* ── 外壳与侧栏 ───────────────────────── */
 .ws-shell { flex: 1; min-height: 0; display: flex; }

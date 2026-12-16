@@ -51,7 +51,7 @@ export function RegisterPage() {
 
   return <div className="auth-page">
     <div className="auth-visual">
-      <div className="auth-brand"><span className="brand-mark"><Icon name="logo" size="sm" logo /></span>翊鸣</div>
+      <div className="auth-brand"><img className="auth-brand-logo" src="/assets/brand-logo.png" alt="云翼天衡 · 翊鸣" /></div>
       <div className="auth-hero">
         <h1>加入翊鸣，<br />开启<em>本地智能办公</em></h1>
         <p>创建你的本地账号，用专属密码和密保问题保护数据。所有信息只保存在这台内网服务器上。</p>

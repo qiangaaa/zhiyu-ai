@@ -20,8 +20,7 @@ export function WorkspaceTopbar({ mode }: WorkspaceTopbarProps) {
   return (
     <header className={cn("ws-topbar", mode === "chat" && "ws-topbar-chat")}>
       <div className="ws-brand">
-        <span className="ws-brand-mark"><Icon name="spark" size="sm" /></span>
-        <span>翊鸣</span>
+        <img className="ws-brand-logo" src="/assets/brand-logo.png" alt="云翼天衡 · 翊鸣" />
       </div>
       <span className="ws-nav-divider" />
       <nav className="ws-nav" aria-label="个人工作空间">

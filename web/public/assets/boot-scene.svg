@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="boot-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9fdff"/>
+      <stop offset="0.45" stop-color="#e8f6ff"/>
+      <stop offset="1" stop-color="#c9e6ff"/>
+    </linearGradient>
+    <radialGradient id="boot-glow-a" cx="0.84" cy="0.12" r="0.7">
+      <stop offset="0" stop-color="#a8ddff" stop-opacity="0.52"/>
+      <stop offset="0.55" stop-color="#c9ebff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#c9ebff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="boot-glow-b" cx="0.08" cy="0.86" r="0.62">
+      <stop offset="0" stop-color="#8bd7ee" stop-opacity="0.3"/>
+      <stop offset="0.6" stop-color="#c3edff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#c3edff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="boot-glow-core" cx="0.5" cy="0.46" r="0.44">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.82"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="boot-beam" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="0.5" stop-color="#dff6ff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#c9e8ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="boot-block-top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#e1f4ff" stop-opacity="0.62"/>
+    </linearGradient>
+    <linearGradient id="boot-block-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c7eaff" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#a9d9f7" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="boot-block-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e4f7ff" stop-opacity="0.74"/>
+      <stop offset="1" stop-color="#b8e2fb" stop-opacity="0.34"/>
+    </linearGradient>
+    <pattern id="boot-dots" width="58" height="58" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1.2" fill="#ffffff" opacity="0.65"/>
+      <circle cx="38" cy="26" r="1.0" fill="#a8dcff" opacity="0.35"/>
+      <circle cx="22" cy="48" r="0.9" fill="#ffffff" opacity="0.5"/>
+    </pattern>
+    <linearGradient id="boot-fade-bottom" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f6ff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#d7efff" stop-opacity="0.5"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#boot-sky)"/>
+  <rect width="1600" height="1000" fill="url(#boot-glow-a)"/>
+  <rect width="1600" height="1000" fill="url(#boot-glow-b)"/>
+  <rect width="1600" height="1000" fill="url(#boot-glow-core)"/>
+  <rect width="1600" height="1000" fill="url(#boot-dots)" opacity="0.88"/>
+
+  <!-- 透视网格地面 -->
+  <g fill="none" stroke="#ffffff" stroke-width="1.2" opacity="0.48">
+    <path d="M740 500 L-340 1000"/>
+    <path d="M740 500 L-120 1000"/>
+    <path d="M740 500 L100 1000"/>
+    <path d="M740 500 L320 1000"/>
+    <path d="M740 500 L540 1000"/>
+    <path d="M740 500 L760 1000"/>
+    <path d="M740 500 L980 1000"/>
+    <path d="M740 500 L1200 1000"/>
+    <path d="M740 500 L1420 1000"/>
+    <path d="M740 500 L1640 1000"/>
+    <path d="M740 500 L1860 1000"/>
+    <path d="M740 500 L2080 1000"/>
+    <path d="M-80 600 H1680"/>
+    <path d="M-160 660 H1760"/>
+    <path d="M-280 740 H1880"/>
+    <path d="M-420 850 H2020"/>
+    <path d="M-620 980 H2220"/>
+  </g>
+
+  <!-- 光带 -->
+  <g opacity="0.72">
+    <path d="M80 0 L360 0 L1180 1000 L900 1000 Z" fill="url(#boot-beam)"/>
+    <path d="M1120 0 L1360 0 L520 1000 L280 1000 Z" fill="url(#boot-beam)" opacity="0.6"/>
+  </g>
+
+  <!-- 右侧悬浮几何建筑群 -->
+  <g>
+    <g transform="translate(1150 190) scale(1.7)" opacity="0.92">
+      <path d="M0 0 L74 36 L0 72 L-74 36 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 72 L74 36 L74 102 L0 140 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 72 L-74 36 L-74 102 L0 140 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(1420 330) scale(2.1)" opacity="0.82">
+      <path d="M0 0 L66 32 L0 64 L-66 32 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 64 L66 32 L66 116 L0 150 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 64 L-66 32 L-66 116 L0 150 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(990 420) scale(1.25)" opacity="0.76">
+      <path d="M0 0 L62 30 L0 60 L-62 30 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 60 L62 30 L62 94 L0 126 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 60 L-62 30 L-62 94 L0 126 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(1280 610) scale(1.45)" opacity="0.8">
+      <path d="M0 0 L70 34 L0 68 L-70 34 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 68 L70 34 L70 104 L0 138 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 68 L-70 34 L-70 104 L0 138 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(1500 760) scale(1.7)" opacity="0.7">
+      <path d="M0 0 L64 31 L0 62 L-64 31 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 62 L64 31 L64 98 L0 130 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 62 L-64 31 L-64 98 L0 130 Z" fill="url(#boot-block-left)"/>
+    </g>
+  </g>
+
+  <!-- 左侧几何建筑群 -->
+  <g>
+    <g transform="translate(190 640) scale(1.55)" opacity="0.82">
+      <path d="M0 0 L68 33 L0 66 L-68 33 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 66 L68 33 L68 108 L0 142 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 66 L-68 33 L-68 108 L0 142 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(390 790) scale(1.35)" opacity="0.76">
+      <path d="M0 0 L62 30 L0 60 L-62 30 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 60 L62 30 L62 96 L0 128 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 60 L-62 30 L-62 96 L0 128 Z" fill="url(#boot-block-left)"/>
+    </g>
+    <g transform="translate(70 870) scale(1.7)" opacity="0.68">
+      <path d="M0 0 L66 32 L0 64 L-66 32 Z" fill="url(#boot-block-top)"/>
+      <path d="M0 64 L66 32 L66 100 L0 132 Z" fill="url(#boot-block-right)"/>
+      <path d="M0 64 L-66 32 L-66 100 L0 132 Z" fill="url(#boot-block-left)"/>
+    </g>
+  </g>
+
+  <!-- 远景小块与竖向光柱 -->
+  <g opacity="0.55">
+    <path d="M650 270 L720 304 L650 338 L580 304 Z" fill="url(#boot-block-top)"/>
+    <path d="M650 338 L720 304 L720 370 L650 404 Z" fill="url(#boot-block-right)"/>
+    <path d="M650 338 L580 304 L580 370 L650 404 Z" fill="url(#boot-block-left)"/>
+    <path d="M1010 140 L1070 170 L1010 200 L950 170 Z" fill="url(#boot-block-top)"/>
+    <path d="M1010 200 L1070 170 L1070 230 L1010 260 Z" fill="url(#boot-block-right)"/>
+    <path d="M1010 200 L950 170 L950 230 L1010 260 Z" fill="url(#boot-block-left)"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-width="1" opacity="0.36">
+    <path d="M1080 180 V520"/>
+    <path d="M1104 194 V510"/>
+    <path d="M1450 500 V840"/>
+    <path d="M1474 514 V830"/>
+    <path d="M1540 650 V900"/>
+  </g>
+
+  <rect y="720" width="1600" height="280" fill="url(#boot-fade-bottom)"/>
+</svg>

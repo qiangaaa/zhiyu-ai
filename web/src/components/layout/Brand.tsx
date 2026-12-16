@@ -1,5 +1,3 @@
-import { Icon } from "@/components/ui/Icon";
-
 export function Brand() {
-  return <div className="brand"><span className="brand-mark"><Icon name="logo" size="sm" logo /></span>翊鸣</div>;
+  return <div className="brand"><img className="brand-logo" src="/assets/brand-logo.png" alt="云翼天衡 · 翊鸣" /></div>;
 }
