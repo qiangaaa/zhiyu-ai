@@ -763,9 +763,9 @@
   position: relative;
   overflow: hidden;
   background:
-    linear-gradient(180deg, rgba(248, 251, 255, 0.34) 0%, rgba(239, 245, 255, 0.18) 55%, rgba(232, 241, 255, 0.36) 100%),
+    linear-gradient(180deg, rgba(248, 251, 255, 0.16) 0%, rgba(233, 242, 255, 0.06) 55%, rgba(217, 232, 255, 0.12) 100%),
     url("/assets/chat-sky.svg") center / cover no-repeat;
-  background-color: #eef4ff;
+  background-color: #dce9ff;
 }
 
 .gc-main::before {

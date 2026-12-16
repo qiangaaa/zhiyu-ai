@@ -135,23 +135,23 @@
 /* 通用对话：浅蓝星夜主题（顶栏/主区与提亮后的侧栏统一） */
 .ws-topbar.ws-topbar-chat {
   background:
-    linear-gradient(90deg, rgba(248, 251, 255, 0.9) 0%, rgba(232, 241, 255, 0.72) 55%, rgba(248, 251, 255, 0.9) 100%),
+    linear-gradient(90deg, rgba(30, 45, 82, 0.97) 0%, rgba(45, 64, 112, 0.95) 52%, rgba(30, 45, 82, 0.97) 100%),
     url("/assets/chat-sky.svg") center 18% / cover no-repeat;
-  border-bottom-color: rgba(202, 216, 242, 0.92);
-  box-shadow: 0 6px 20px rgba(40, 60, 120, 0.06);
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 22px rgba(8, 18, 45, 0.22);
 }
-.ws-topbar-chat .ws-brand { color: #142044; }
-.ws-topbar-chat .ws-nav-divider { background: #cfdcf4; }
+.ws-topbar-chat .ws-brand { color: #fff; }
+.ws-topbar-chat .ws-nav-divider { background: rgba(255, 255, 255, 0.2); }
 .ws-topbar-chat .ws-nav-item {
-  color: #3349c8;
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px solid #d5e0ff;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.2);
 }
-.ws-topbar-chat .ws-nav-item:hover { background: rgba(255, 255, 255, 0.9); border-color: #c6d6ff; color: #2745e8; }
-.ws-topbar-chat .ws-status-pill { color: #12805c; background: rgba(243, 252, 248, 0.85); border-color: #d6f2e7; }
-.ws-topbar-chat .ws-icon-btn { color: #4f5f84; }
-.ws-topbar-chat .ws-icon-btn:hover { background: rgba(255, 255, 255, 0.7); color: #24304a; }
-.ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #f2f7ff; }
+.ws-topbar-chat .ws-nav-item:hover { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.32); color: #fff; }
+.ws-topbar-chat .ws-status-pill { color: #c9f5e3; background: rgba(255, 255, 255, 0.12); border-color: rgba(180, 255, 225, 0.28); }
+.ws-topbar-chat .ws-icon-btn { color: rgba(255, 255, 255, 0.88); }
+.ws-topbar-chat .ws-icon-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.ws-topbar-chat .ws-icon-btn.has-dot::after { border-color: #2b3c66; }
 
 /* ── 外壳与侧栏 ───────────────────────── */
 .ws-shell { flex: 1; min-height: 0; display: flex; }
