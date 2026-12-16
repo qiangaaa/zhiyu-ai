@@ -1,5 +1,6 @@
 """P1 acceptance tests: KB CRUD, document pipeline, retrieval, model providers."""
 import io
+from pathlib import Path
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -71,6 +72,25 @@ def test_document_pipeline_txt(client, seeded_admin, tmp_path, monkeypatch):
     assert len(hits) >= 1
     assert hits[0]["content"]
     assert 0 <= hits[0]["score"] <= 1
+
+
+def test_document_pipeline_legacy_wps(client, seeded_admin, tmp_path, monkeypatch):
+    """旧版 WPS Writer OLE2 文件可走完整上传→解析→切片→嵌入流水线。"""
+    h = _login(client, seeded_admin)
+    kb_id = _create_kb(client, h, "旧版 WPS 库")
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads"))
+    fixture = Path(__file__).parent / "fixtures" / "legacy-wps.wps"
+    with fixture.open("rb") as fh:
+        response = client.post(
+            f"{KB}/{kb_id}/documents",
+            files=[("files", ("legacy-wps.wps", fh, "application/vnd.ms-works"))],
+            headers=h,
+        )
+    assert response.status_code == 200, response.text
+    doc_id = response.json()["data"][0]["document_id"]
+    doc = client.get(f"/api/v1/documents/{doc_id}", headers=h).json()["data"]
+    assert doc["status"] == "ready", doc
+    assert doc["chunk_count"] >= 1
 
 
 def test_document_pipeline_markdown(client, seeded_admin, tmp_path, monkeypatch):

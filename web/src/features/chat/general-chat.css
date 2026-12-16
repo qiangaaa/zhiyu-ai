@@ -48,7 +48,8 @@
   z-index: 20;
   padding: 20px 13px 14px;
   color: #fff;
-  background: linear-gradient(175deg, #0b1122 0%, #10182e 55%, #0d1428 100%);
+  background: linear-gradient(175deg, #2a3a68 0%, #223159 55%, #1a2847 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -97,17 +98,18 @@
   font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0.11em;
-  color: rgba(255, 255, 255, 0.48);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .gc-side-count {
   margin-left: auto;
   padding: 3px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.94);
   font-size: 9.5px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.4;
 }
 
@@ -176,9 +178,9 @@
   padding: 0 10px;
   margin-bottom: 8px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.7);
   transition: border-color 0.16s, background 0.16s;
 }
 
@@ -205,7 +207,7 @@
 }
 
 .gc-search input::placeholder {
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(255, 255, 255, 0.62);
 }
 
 .gc-search-clear {
@@ -215,7 +217,7 @@
   border-radius: 6px;
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.46);
+  color: rgba(255, 255, 255, 0.72);
   transition: background 0.15s, color 0.15s;
 }
 
@@ -255,7 +257,7 @@
 .gc-history::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.38);
   border-radius: 99px;
-  border: 2px solid #10182e;
+  border: 2px solid #223159;
   min-height: 48px;
 }
 
@@ -275,7 +277,7 @@
   font-size: 9.5px;
   font-weight: 650;
   letter-spacing: 0.1em;
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .gc-h-label .icon {
@@ -292,10 +294,10 @@
 
 .gc-h-count {
   margin-left: auto;
-  font-size: 9px;
+  font-size: 9.5px;
   letter-spacing: 0;
-  color: rgba(255, 255, 255, 0.26);
-  font-weight: 500;
+  color: rgba(255, 255, 255, 0.82);
+  font-weight: 600;
 }
 
 .gc-h-item {
@@ -312,7 +314,7 @@
 }
 
 .gc-h-item:hover {
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .gc-h-item:focus-visible {
@@ -393,7 +395,7 @@
   min-width: 0;
   font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.94);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -443,7 +445,7 @@
   position: absolute;
   right: 2px;
   font-size: 9.5px;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.74);
   transition: opacity 0.14s;
   white-space: nowrap;
 }

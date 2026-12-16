@@ -406,6 +406,53 @@ def _sniff_wps_kind(data: bytes) -> str:
     return "unknown"
 
 
+def _parse_legacy_wps(path: str) -> ParsedDocument:
+    """解析旧版 WPS Writer OLE2（Word-binary）文件。
+
+    wps2md 只读取 Word 97-2003 兼容的 WordDocument 流；表格/图片/字段不在
+    本次支持范围，但正文与标题层级足以进入知识库检索。解析失败时给出
+    「另存为」指引，避免把损坏/加密文件误报成系统异常。
+    """
+    try:
+        from wps2md import parse as wps_parse
+    except ImportError as exc:
+        raise ValueError("旧版 WPS 解析组件不可用，请升级服务或另存为 .docx 后重试") from exc
+    try:
+        legacy = wps_parse(path)
+    except Exception as exc:  # noqa: BLE001 旧格式异常类型不稳定，统一转用户提示
+        raise ValueError("旧版 WPS 文件解析失败，请用 WPS 另存为 .docx 后重试") from exc
+
+    blocks: list[ParsedBlock] = []
+    parts: list[str] = []
+    cursor = 0
+    section_path = ""
+    for para in getattr(legacy, "paragraphs", []) or []:
+        text = (getattr(para, "text", "") or "").strip()
+        if not text:
+            continue
+        level = int(getattr(para, "heading_level", 0) or 0)
+        if level > 0:
+            section_path = text
+        blocks.append(ParsedBlock(
+            kind="heading" if level > 0 else "paragraph",
+            text=text, char_start=cursor, char_end=cursor + len(text),
+            section_path=section_path,
+        ))
+        parts.append(text)
+        cursor += len(text) + 1
+    body = "\n".join(parts).strip()
+    if not body:
+        body = (getattr(legacy, "main_text", "") or "").strip()
+        if not body:
+            raise ValueError("WPS 文档无正文内容")
+        blocks = _blocks_from_text(body)
+    return ParsedDocument(
+        pages=[ParsedPage(page_no=None, text=body, blocks=blocks)],
+        page_count=max(1, int(getattr(legacy, "num_pages", 0) or 1)),
+        text_page_count=1,
+    )
+
+
 def _parse_wps(path: str) -> ParsedDocument:
     """解析 WPS 文档（.wps/.et/.dps）：嗅探内核后复用对应解析器。"""
     from io import BytesIO
@@ -421,7 +468,18 @@ def _parse_wps(path: str) -> ParsedDocument:
         parser = {"docx": _parse_docx, "xlsx": _parse_xlsx, "pptx": _parse_pptx}[kind]
         return parser(stream)
     if kind == "ole2":
-        raise ValueError("旧版 WPS 二进制格式暂不支持，请用 WPS 另存为 .docx/.xlsx/.pptx 后重试")
+        ext = Path(path).suffix.lower()
+        if ext == ".wps":
+            return _parse_legacy_wps(path)
+        if ext == ".et":
+            # 旧版 .et 通常是 BIFF/OLE2 表格，先复用已验收的 xls 解析器。
+            try:
+                return _parse_xls(path)
+            except Exception:  # noqa: BLE001 无法识别时给出明确另存为提示
+                pass
+        raise ValueError(
+            "旧版 WPS 表格/演示二进制格式暂不支持，请用 WPS 另存为 .xlsx/.pptx 后重试"
+        )
     raise ValueError("无法识别的 WPS 文档格式，请另存为 docx/xlsx/pptx 后重试")
 
 

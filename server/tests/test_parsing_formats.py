@@ -3,6 +3,8 @@
 用各格式官方库生成真实文件，验证 parse_document 按扩展名分派、
 分页语义（表格按工作表、PPT 按幻灯片）与中文编码兼容。
 """
+from pathlib import Path
+
 import pytest
 
 from app.services import parsing
@@ -165,11 +167,23 @@ def test_parse_wps_presentation_pptx_core(tmp_path):
 
 
 def test_parse_wps_old_ole2_gives_actionable_error(tmp_path):
-    """老版 OLE2 二进制无法解析，应提示另存为而非「文件损坏」。"""
+    """损坏的旧版 WPS OLE2 无法解析，仍应提示另存为而非「文件损坏」。"""
     path = tmp_path / "old.wps"
     path.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + b"binary")
     with pytest.raises(ValueError, match="另存为"):
         parse_document(str(path), None, "old.wps")
+
+
+def test_parse_legacy_wps_ole2_text_and_headings():
+    """真实旧版 WPS Writer OLE2 文件应能读出正文与标题层级。"""
+    fixture = Path(__file__).parent / "fixtures" / "legacy-wps.wps"
+    parsed = parse_document(str(fixture), None, "legacy-wps.wps")
+    assert parsed.page_count >= 1
+    assert "春季露营活动指南" in parsed.pages[0].text
+    assert any(
+        block.kind == "heading" and "春季露营活动指南" in block.text
+        for block in parsed.pages[0].blocks or []
+    )
 
 
 def test_sniff_wps_kind_all_branches(tmp_path):
@@ -281,4 +295,3 @@ def test_kb_schema_rejects_large_overlap():
         KnowledgeBaseCreate(name="x", chunk_size=500, chunk_overlap=499)
     ok = KnowledgeBaseCreate(name="x", chunk_size=500, chunk_overlap=250)
     assert ok.chunk_overlap == 250
-
