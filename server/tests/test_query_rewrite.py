@@ -8,6 +8,8 @@ from app.core.config import settings
 from app.services import query_rewrite
 from app.services.query_rewrite import (
     apply_metadata_boost,
+    article_numbers,
+    document_matches_book,
     normalize,
     rewrite,
     stage_tags,
@@ -44,6 +46,41 @@ def test_stage_tags_ignore_embedded_letters():
     assert [(t.exact, t.family) for t in tags] == [("p3r1", "p3")]
     assert stage_tags("SKU2024-017 单价") == []
     assert stage_tags("普通的一句话，没有阶段词") == []
+
+
+def test_extract_book_and_article_references():
+    """《书名》与第X条可被抽取；中文/阿拉伯数字与空格归一成条文号。"""
+    result = rewrite("请查《中华人民共和国民法典》第五百七十七条，以及第 12 条")
+    assert result.books == ("中华人民共和国民法典",)
+    assert result.articles == (577, 12)
+    assert article_numbers("第一百零二条、第0条、第几条") == (102,)
+    assert article_numbers("第577条之一") == (577,)
+
+
+def test_document_matches_book_by_quoted_or_short_name():
+    """书名号、中文数字前缀缩写、常见年份括号都应能匹配到文档。"""
+    assert document_matches_book("《民法典》第577条", "中华人民共和国民法典（2020修正）.pdf")
+    assert document_matches_book("民法典第577条", "中华人民共和国民法典.pdf")
+    assert not document_matches_book("差旅报销标准", "员工手册.md")
+    assert not document_matches_book("请说明制度", "制度.md")
+
+
+def test_metadata_boost_prioritizes_exact_book_and_article():
+    """同书同条文 > 同书其他条文 > 他书同条文，精确引用不能被语义分淹没。"""
+    names = {"d-other": "其他法律.pdf", "d-book": "中华人民共和国民法典.pdf"}
+    hits = [
+        SearchHit("right", "d-book", "第五百七十七条 合同解除。", None, 10.0, "rrf", 0.8),
+        SearchHit("wrong-book", "d-other", "第五百七十七条 其他规定。", None, 10.0, "rrf", 0.8),
+        SearchHit("wrong-article", "d-book", "第五百七十六条 合同变更。", None, 10.0, "rrf", 0.8),
+    ]
+    ranked = apply_metadata_boost(
+        hits, names, rewrite("《中华人民共和国民法典》第五百七十七条"),
+        book_boost=1.0, article_boost=0.8,
+    )
+    assert ranked[0].chunk_id == "right"
+    by_id = {hit.chunk_id: hit for hit in ranked}
+    assert by_id["right"].meta_boost > by_id["wrong-article"].meta_boost
+    assert by_id["right"].meta_boost > by_id["wrong-book"].meta_boost
 
 
 def test_stage_tags_dedupe_preserving_order():

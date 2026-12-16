@@ -1,0 +1,133 @@
+"""法规精确引用：书名路由、条文直查与检索排序回归。"""
+import asyncio
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.models import Document, DocumentChunk, GeneralKbCategory, KnowledgeBase, User
+from app.services import general_knowledge_service as gks
+from app.services import retrieval_service
+from app.services.vector_store import SearchHit
+
+SYSTEM_ID = "00000000-0000-0000-0000-000000000001"
+SYSTEM_NAME = "__system_general_kb__"
+
+
+def _session(client):
+    gen = client.app.dependency_overrides[get_db]()
+    return gen, next(gen)
+
+
+def _ensure_system(db):
+    if db.get(User, SYSTEM_ID) is None:
+        db.add(User(
+            id=SYSTEM_ID, username=SYSTEM_NAME, display_name="系统内部知识库",
+            password_hash="!disabled!", role="system", status="disabled",
+        ))
+        db.commit()
+
+
+def _category(db, name: str, kb_id: str):
+    _ensure_system(db)
+    row = GeneralKbCategory(
+        id=f"cat-{name}", name=name, description="", route_rules=["退货"],
+        kb_id=kb_id, enabled=True, priority=10,
+    )
+    if db.get(GeneralKbCategory, row.id) is None:
+        db.add(row)
+        db.commit()
+    return db.get(GeneralKbCategory, row.id)
+
+
+def _kb(db, name: str) -> KnowledgeBase:
+    _ensure_system(db)
+    kb = KnowledgeBase(
+        owner_id=SYSTEM_ID, name=name,
+        embedding_model=settings.embedding_model_name, embedding_dim=settings.embedding_dim,
+    )
+    db.add(kb)
+    db.commit()
+    return kb
+
+
+def _add_doc(db, kb: KnowledgeBase, filename: str, contents: list[str]) -> list[str]:
+    doc = Document(kb_id=kb.id, filename=filename, storage_path=filename, status="ready")
+    db.add(doc)
+    db.flush()
+    rows = []
+    for index, content in enumerate(contents):
+        chunk = DocumentChunk(
+            kb_id=kb.id, document_id=doc.id, chunk_index=index,
+            content=content, page_no=1, token_count=len(content),
+        )
+        db.add(chunk)
+        db.flush()
+        rows.append(chunk)
+    db.commit()
+    return [row.id for row in rows]
+
+
+def test_general_route_prefers_book_title(client, monkeypatch):
+    """书名号明确时按书名路由，不被“退货”等分类规则抢走。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "法规库")
+        _add_doc(db, kb, "中华人民共和国民法典（2020修正）.pdf", ["第五百七十七条 合同解除。"])
+        _category(db, "售后制度", kb.id)
+    finally:
+        db.close()
+        gen.close()
+    calls = []
+
+    async def fake_embed(texts):
+        calls.append(texts)
+        return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(gks.embedding, "embed_texts", fake_embed)
+    gen, db = _session(client)
+    try:
+        result = asyncio.run(gks.route(db, "《中华人民共和国民法典》第五百七十七条"))
+    finally:
+        db.close()
+        gen.close()
+    assert result.matched_by == "title"
+    assert result.category.name == "售后制度"
+    assert result.query == "《中华人民共和国民法典》第五百七十七条"
+    assert calls == [["《中华人民共和国民法典》第五百七十七条"]]
+
+
+def test_general_retrieve_prefers_exact_article_over_wrong_vector(client, monkeypatch):
+    """向量命中错书时，显式书名 + 条文直查必须把正确条文排到引用首位。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "法规库")
+        wrong_ids = _add_doc(db, kb, "其他法律.pdf", ["第五百七十七条 其他法律条文。"])
+        _add_doc(
+            db, kb, "中华人民共和国民法典.pdf",
+            ["第五百七十六条 合同变更。", "第五百七十七条 当事人可以解除合同。"],
+        )
+        category = _category(db, "法规", kb.id)
+    finally:
+        db.close()
+        gen.close()
+
+    wrong_hit = SearchHit(wrong_ids[0], "wrong-doc", "第五百七十七条 其他法律条文。", 1, 0.99, "cosine", 0.99)
+    monkeypatch.setattr(settings, "hybrid_enabled", False)
+    monkeypatch.setattr(settings, "rerank_enabled", False)
+    monkeypatch.setattr(retrieval_service.vector_store, "search", lambda *_a, **_k: [wrong_hit])
+    gen, db = _session(client)
+    try:
+        route = gks.RouteResult(category, [0.1], "title", "《中华人民共和国民法典》第五百七十七条")
+        hits = asyncio.run(gks.retrieve(db, route))
+    finally:
+        db.close()
+        gen.close()
+    assert hits
+    assert hits[0].score_kind == "exact"
+    assert "当事人可以解除合同" in hits[0].content
+
+
+def test_exact_hit_counts_as_retrieval_evidence(monkeypatch):
+    """无 dense 分的精确条文命中不应被最低分阈值误判为无依据。"""
+    monkeypatch.setattr(settings, "retrieval_min_score", 0.8)
+    exact = SearchHit("c1", "d1", "第五百七十七条 合同解除。", None, 1.2, "exact", None)
+    assert retrieval_service.should_abstain([exact]) is False

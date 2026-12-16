@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.database import get_db
+from app.core.model_params import GENERAL_CHAT_PARAMS
 from app.models import Conversation, Message, Model
 
 GENERAL = "/api/v1/general"
@@ -105,7 +106,7 @@ def test_general_chat_streams_and_persists(client, general_env, monkeypatch):
 
     # 上游参数固定为通用对话常量，且不带知识库提示词。
     payload = captured[0]
-    assert payload["temperature"] == 0.7 and payload["max_tokens"] == 2048
+    assert payload["temperature"] == 0.7 and payload["max_tokens"] == GENERAL_CHAT_PARAMS.max_tokens
     assert payload["model"] == "plain-chat"
     assert all(m["role"] in {"user", "assistant", "system"} for m in payload["messages"])
     assert any(
@@ -168,7 +169,7 @@ def test_thinking_supported_model_passes_flag(client, general_env, monkeypatch):
     # 开关关闭时也必须显式下发 False，否则 Qwen 会默认思考。
     _sse(client, h, sid, general_env["thinker"], thinking=False)
     assert captured[1]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert captured[1]["max_tokens"] == 2048
+    assert captured[1]["max_tokens"] == GENERAL_CHAT_PARAMS.max_tokens
 
 
 def test_thinking_unsupported_model_returns_400(client, general_env):
@@ -273,6 +274,32 @@ def test_reasoning_only_length_persists_fallback(client, general_env, monkeypatc
     assert messages[-1]["role"] == "assistant"
     assert "未生成最终回答" in messages[-1]["content"]
     assert messages[-1]["reasoning_content"] == "长思考片段"
+
+
+def test_content_length_adds_truncation_notice_and_closes_code_fence(
+    client, general_env, monkeypatch,
+):
+    """正文到达 max_tokens：保留原文但追加可见提示；未闭合代码块自动收尾。"""
+    h = general_env["h"]
+    sid = _new_session(client, h)
+
+    async def fake(base_url, api_key, payload):
+        yield {"type": "delta", "content": "```python\nprint('长代码'"}
+        yield {"type": "finish", "reason": "length"}
+        yield {"type": "usage", "usage": {"prompt": 5, "completion": 8192}}
+
+    monkeypatch.setattr("app.services.chat_service.stream_chat", fake)
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+
+    status, body = _sse(client, h, sid, general_env["plain"], content="写一段长代码")
+    assert status == 200
+    assert "event: done" in body
+    assert "输出长度上限" in body
+    messages = client.get(f"{GENERAL}/sessions/{sid}/messages", headers=h).json()["data"]
+    content = messages[-1]["content"]
+    # 代码围栏被补齐，提示不会随未闭合围栏落进代码块里。
+    assert content.count("```") == 2
+    assert content.rstrip().endswith("输出。）")
 
 
 def test_thinking_off_suppresses_reasoning_content(client, general_env, monkeypatch):

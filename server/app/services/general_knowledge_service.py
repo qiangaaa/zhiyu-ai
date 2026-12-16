@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.route_rules import compile_rules
-from app.models import GeneralKbCategory, KnowledgeBase, User
-from app.services import embedding, query_rewrite
-from app.services.vector_store import SearchHit, vector_store
+from app.models import Document, GeneralKbCategory, KnowledgeBase, User
+from app.services import embedding, query_rewrite, retrieval_service
+from app.services.vector_store import SearchHit
 
 logger = logging.getLogger("zhiyu.general.kb")
 
@@ -33,6 +33,7 @@ class RouteResult:
     category: GeneralKbCategory | None
     query_vector: list[float]
     matched_by: str  # rule / vector / miss
+    query: str = ""
 
 
 def _categories(db: Session) -> list[GeneralKbCategory]:
@@ -55,6 +56,32 @@ def _cosine(a: list[float], b: list[float]) -> float:
     if na == 0 or nb == 0:
         return 0.0
     return float(va @ vb / (na * nb))
+
+
+def _category_by_document_title(
+    db: Session, categories: list[GeneralKbCategory], query: str,
+) -> GeneralKbCategory | None:
+    """按查询中的书名/条文精确引用定位分类内的文档归属。
+
+    法规类问题常明确说“《书名》第X条”，此时书名比分类描述的向量相似度
+    可靠；按分类优先级从高到低匹配文件名，找不到则交回规则/向量路由。
+    """
+    if not (query_rewrite.book_titles(query) or query_rewrite.article_numbers(query)):
+        return None
+    kb_ids = [category.kb_id for category in categories if category.kb_id]
+    if not kb_ids:
+        return None
+    rows = db.execute(
+        select(Document.kb_id, Document.filename).where(Document.kb_id.in_(kb_ids))
+    ).all()
+    names_by_kb: dict[str, list[str]] = {}
+    for row in rows:
+        names_by_kb.setdefault(row.kb_id, []).append(row.filename or "")
+    for category in categories:
+        if any(query_rewrite.document_matches_book(query, filename)
+               for filename in names_by_kb.get(category.kb_id or "", [])):
+            return category
+    return None
 
 
 def _cache_descriptions(categories: list[GeneralKbCategory]) -> tuple[list[GeneralKbCategory], dict[str, list[float]]]:
@@ -81,12 +108,16 @@ async def route(db: Session, query: str) -> RouteResult:
     [query, 未缓存的描述...]；query 向量同时给后续 KB 检索复用。
     """
     if not settings.general_kb_enabled:
-        return RouteResult(None, [], "miss")
+        return RouteResult(None, [], "miss", query)
     categories = _categories(db)
     if not categories:
-        return RouteResult(None, [], "miss")
+        return RouteResult(None, [], "miss", query)
 
     normalized = query_rewrite.normalize(query)
+    title_category = _category_by_document_title(db, categories, normalized)
+    if title_category is not None:
+        vectors = await embedding.embed_texts([query])
+        return RouteResult(title_category, vectors[0], "title", query)
     for category in categories:
         try:
             patterns = compile_rules(category.route_rules)
@@ -95,11 +126,11 @@ async def route(db: Session, query: str) -> RouteResult:
             continue
         if any(pattern.search(normalized) for pattern in patterns):
             vectors = await embedding.embed_texts([query])
-            return RouteResult(category, vectors[0], "rule")
+            return RouteResult(category, vectors[0], "rule", query)
 
     described = [c for c in categories if c.description.strip()]
     if not described:
-        return RouteResult(None, [], "miss")
+        return RouteResult(None, [], "miss", query)
     missing, descriptions = _cache_descriptions(described)
     vectors = await embedding.embed_texts(
         [query] + [query_rewrite.normalize(c.description) for c in missing]
@@ -121,9 +152,9 @@ async def route(db: Session, query: str) -> RouteResult:
             best_score = score
             best_category = category
     if best_category is None:
-        return RouteResult(None, vectors[0], "miss")
+        return RouteResult(None, vectors[0], "miss", query)
     logger.info("通用知识路由命中：category=%s score=%.3f by=vector", best_category.name, best_score)
-    return RouteResult(best_category, vectors[0], "vector")
+    return RouteResult(best_category, vectors[0], "vector", query)
 
 
 async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
@@ -135,10 +166,16 @@ async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
         kb = db.get(KnowledgeBase, result.category.kb_id)
         if kb is None or system_id is None or kb.owner_id != system_id:
             return []
-        hits = vector_store.search(db, kb.id, result.query_vector, settings.general_kb_top_k)
+        hits = await retrieval_service.search_kb_content(
+            db, kb.id, result.query, settings.general_kb_top_k,
+            query_vector=result.query_vector,
+        )
         if settings.general_kb_min_score > 0:
-            hits = [h for h in hits if h.dense_score is not None
-                    and h.dense_score >= settings.general_kb_min_score]
+            hits = [
+                h for h in hits
+                if h.score_kind == "exact"
+                or (h.dense_score is not None and h.dense_score >= settings.general_kb_min_score)
+            ]
         return hits
     except Exception:  # noqa: BLE001 路由失败不能影响主回答
         logger.warning("内部知识检索失败，按未命中处理", exc_info=True)

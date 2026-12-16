@@ -1,6 +1,7 @@
 """对话编排：检索 → 上下文拼装 → 参数合并 → 上游流式 → 落库。"""
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import AsyncIterator
@@ -38,6 +39,19 @@ from app.services import general_knowledge_service, retrieval_service, sse
 from app.services.compact_service import KEEP_RECENT_TURNS
 
 logger = logging.getLogger("zhiyu.chat")
+
+# 输出被上游按 max_tokens 截断时追加的提示；若回答停在未闭合的代码围栏里，
+# 先补一个围栏结束符，保证提示不会被渲染进代码块。
+TRUNCATION_NOTICE = "（本次回答已达到输出长度上限，内容可能不完整；请让模型分段继续输出。）"
+_FENCE_LINE_RE = re.compile(r"(?m)^\s*```")
+
+
+def _truncation_notice(content: str) -> str:
+    """生成长回答被截断的可见提示；未闭合代码块时先自动闭合围栏。"""
+    notice = f"\n\n{TRUNCATION_NOTICE}"
+    if len(_FENCE_LINE_RE.findall(content)) % 2 == 1:
+        notice = f"\n```{notice}"
+    return notice
 
 # 通用对话始终注入的语言约束，避免模型无约束地混用英文单词。
 GENERAL_LANGUAGE_SYSTEM_PROMPT = (
@@ -312,6 +326,7 @@ async def _run_stream(
     state = _StreamState()
     assistant_msg_id: str | None = None
     fallback_text = ""
+    truncated_text = ""
     try:
         async for frame in _forward_stream(
             base_url, api_key, payload, state, show_reasoning=show_reasoning,
@@ -331,6 +346,11 @@ async def _run_stream(
             else:
                 fallback_text = "模型只输出了思考过程，没有生成最终回答，请重试。"
             state.collected.append(fallback_text)
+        elif state.finish_reason == "length" and state.collected and not state.error:
+            # 已有正文但上游按 max_tokens 停止：内容本身未被后端截断，但可能
+            # 停在半句/半个代码块。统一追加可见提示，流式与历史都保留说明。
+            truncated_text = _truncation_notice("".join(state.collected))
+            state.collected.append(truncated_text)
         if not preview and state.collected:
             try:
                 assistant_msg_id = _persist_assistant(
@@ -346,6 +366,8 @@ async def _run_stream(
         return
     if fallback_text:
         yield sse.event("delta", {"content": fallback_text})
+    if truncated_text:
+        yield sse.event("delta", {"content": truncated_text})
     if preview:
         yield sse.event("done", {"message_id": None, "token_usage": state.usage, "preview": True})
         return

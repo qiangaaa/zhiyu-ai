@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     retrieval_meta_stage_conflict: float = 0.4
     # 查询实词命中文件名时的轻度加权系数（按命中比例线性叠加）。
     retrieval_meta_name_boost: float = 0.3
+    # 法规/手册精确引用：书名命中与“第X条”命中分别加权；两个信号都命中时
+    # 倍率叠加。默认开启（1.0 / 0.8），不依赖 rerank 模型也能纠正书名与条文。
+    retrieval_meta_book_boost: float = 1.0
+    retrieval_meta_article_boost: float = 0.8
 
     # 通用对话的单位知识：规则命中零额外请求；向量兜底阈值需按内部库自行标定。
     general_kb_enabled: bool = True

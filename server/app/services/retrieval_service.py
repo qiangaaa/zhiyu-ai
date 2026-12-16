@@ -1,10 +1,11 @@
 """检索服务：供 /retrieval/search 调试与 P2 对话复用同一套逻辑。"""
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.rerank import rerank_hits
 from app.core.config import settings
 from app.core.responses import BizError
-from app.models import Document, KnowledgeBase, User
+from app.models import Document, DocumentChunk, KnowledgeBase, User
 from app.services import embedding, query_rewrite
 from app.services.keyword_store import keyword_store
 from app.services.vector_store import SearchHit, vector_store
@@ -60,6 +61,137 @@ def _document_names(db: Session, hits: list[SearchHit]) -> dict[str, str]:
     return names
 
 
+def _exact_article_hits(
+    db: Session, kb_id: str, rewritten: query_rewrite.RewrittenQuery, limit: int,
+) -> list[SearchHit]:
+    """按显式“第X条”直接扫描切片，保证精确条文不会因向量/BM25 排名靠后而丢失。
+
+    只有查询带具体条文号时才执行，避免普通问答产生额外全表扫描。若查询
+    同时带书名，只查书名匹配的文档（匹配不到则放弃直查，不用其他书的同号
+    条文冒充）；仅指定条文号时在当前知识库全部文档中查找。
+    """
+    wanted = set(rewritten.articles)
+    if not wanted or limit <= 0:
+        return []
+    docs = db.execute(
+        select(Document.id, Document.filename).where(Document.kb_id == kb_id)
+    ).all()
+    matched_docs = [
+        doc for doc in docs
+        if query_rewrite.document_matches_book(rewritten.text, doc.filename)
+    ]
+    # 用户明确指了书名但没有匹配文档：宁可不用直查，也不能用别的书凑数。
+    if rewritten.books and not matched_docs:
+        return []
+    target_docs = matched_docs or docs
+    doc_ids = [doc.id for doc in target_docs]
+    if not doc_ids:
+        return []
+    rows = db.execute(
+        select(DocumentChunk)
+        .where(DocumentChunk.kb_id == kb_id, DocumentChunk.document_id.in_(doc_ids))
+        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
+    ).scalars().all()
+    hits: list[SearchHit] = []
+    for row in rows:
+        found = wanted & set(query_rewrite.article_numbers(row.content))
+        if not found:
+            continue
+        # 直查命中本身是可解释的强证据；带书名匹配的文档再略高一点。
+        score = 1.0 + 0.1 * len(found) + (0.2 if matched_docs else 0.0)
+        hits.append(SearchHit(
+            chunk_id=row.id,
+            document_id=row.document_id,
+            content=row.content,
+            page_no=row.page_no,
+            score=score,
+            score_kind="exact",
+            dense_score=None,
+        ))
+    hits.sort(key=lambda hit: (-hit.score, hit.chunk_id))
+    return hits[:limit]
+
+
+def _merge_exact_hits(
+    exact: list[SearchHit], candidates: list[SearchHit], limit: int,
+) -> list[SearchHit]:
+    """把精确条文命中放到最前面并按 chunk_id 去重；其余结果保持原顺序补足。"""
+    if not exact:
+        return candidates[:limit]
+    seen: set[str] = set()
+    merged: list[SearchHit] = []
+    for hit in [*exact, *candidates]:
+        if hit.chunk_id in seen:
+            continue
+        seen.add(hit.chunk_id)
+        merged.append(hit)
+        if len(merged) >= limit:
+            break
+    return merged
+
+
+async def _search_kb_content(
+    db: Session, kb_id: str, query: str, top_k: int,
+    history_queries: list[str] | None = None,
+    query_vector: list[float] | None = None,
+) -> list[SearchHit]:
+    """在指定 KB 内执行检索内容链路，供用户知识库与通用知识库共用。
+
+    query_vector 可复用路由阶段已算好的向量（通用对话）；有历史指代改写时
+    必须重新 embed 改写后的文本，避免向量仍指向旧实体。
+    """
+    # D2：改写只影响检索用文本（embedding/BM25/rerank），不影响落库的原始提问。
+    rewritten = (
+        query_rewrite.rewrite(query, history_queries)
+        if settings.retrieval_rewrite_enabled
+        else query_rewrite.RewrittenQuery(text=query, original=query)
+    )
+    if query_vector is not None and not rewritten.used_history:
+        vector = query_vector
+    else:
+        vectors = await embedding.embed_texts([rewritten.text])
+        vector = vectors[0]
+    dense = vector_store.search(db, kb_id, vector, settings.retrieval_dense_top_k)
+    pool = max(top_k, settings.retrieval_final_top_k)
+    if settings.hybrid_enabled:
+        keyword = keyword_store.search(db, kb_id, rewritten.text, settings.retrieval_keyword_top_k)
+        candidates = rrf_fuse(
+            dense, keyword,
+            dense_weight=settings.retrieval_dense_weight,
+            keyword_weight=settings.retrieval_keyword_weight,
+        )[:pool]
+    else:
+        candidates = dense[:pool]
+    # D2：元数据加权放在融合之后、rerank 之前——没有 rerank 模型时它是唯一
+    # 能纠正「P3 的问题命中 P2 文档」这类阶段错配的信号；有模型时先粗排再精排。
+    if settings.retrieval_meta_weight_enabled:
+        candidates = query_rewrite.apply_metadata_boost(
+            candidates, _document_names(db, candidates), rewritten,
+            stage_boost=settings.retrieval_meta_stage_boost,
+            stage_family_boost=settings.retrieval_meta_stage_family_boost,
+            stage_conflict=settings.retrieval_meta_stage_conflict,
+            name_boost=settings.retrieval_meta_name_boost,
+            book_boost=settings.retrieval_meta_book_boost,
+            article_boost=settings.retrieval_meta_article_boost,
+        )
+    if settings.rerank_enabled:
+        candidates = await rerank_hits(rewritten.text, candidates, settings.retrieval_final_top_k)
+    # 精确条文直查放在 rerank 之后合并：显式“第X条”不应被语义重排压低。
+    exact = _exact_article_hits(db, kb_id, rewritten, pool)
+    return _merge_exact_hits(exact, candidates, top_k)
+
+
+async def search_kb_content(
+    db: Session, kb_id: str, query: str, top_k: int = 4,
+    history_queries: list[str] | None = None,
+    query_vector: list[float] | None = None,
+) -> list[SearchHit]:
+    """不校验归属的知识库内容检索入口，调用方必须先完成 KB 归属校验。"""
+    return await _search_kb_content(
+        db, kb_id, query, top_k, history_queries=history_queries, query_vector=query_vector,
+    )
+
+
 async def search_kb(
     db: Session, user: User, kb_id: str, query: str, top_k: int = 4,
     history_queries: list[str] | None = None,
@@ -80,37 +212,7 @@ async def search_kb(
             f"与当前 {settings.embedding_model_name}({settings.embedding_dim}维) 不一致；"
             "请在知识库管理页重新上传或重建索引后再检索",
         )
-    # D2：改写只影响检索用文本（embedding/BM25/rerank），不影响落库的原始提问。
-    rewritten = (
-        query_rewrite.rewrite(query, history_queries)
-        if settings.retrieval_rewrite_enabled
-        else query_rewrite.RewrittenQuery(text=query, original=query)
-    )
-    vectors = await embedding.embed_texts([rewritten.text])
-    dense = vector_store.search(db, kb_id, vectors[0], settings.retrieval_dense_top_k)
-    pool = max(top_k, settings.retrieval_final_top_k)
-    if settings.hybrid_enabled:
-        keyword = keyword_store.search(db, kb_id, rewritten.text, settings.retrieval_keyword_top_k)
-        candidates = rrf_fuse(
-            dense, keyword,
-            dense_weight=settings.retrieval_dense_weight,
-            keyword_weight=settings.retrieval_keyword_weight,
-        )[:pool]
-    else:
-        candidates = dense[:pool]
-    # D2：元数据加权放在融合之后、rerank 之前——没有 rerank 模型时它是唯一
-    # 能纠正「P3 的问题命中 P2 文档」这类阶段错配的信号；有模型时先粗排再精排。
-    if settings.retrieval_meta_weight_enabled:
-        candidates = query_rewrite.apply_metadata_boost(
-            candidates, _document_names(db, candidates), rewritten,
-            stage_boost=settings.retrieval_meta_stage_boost,
-            stage_family_boost=settings.retrieval_meta_stage_family_boost,
-            stage_conflict=settings.retrieval_meta_stage_conflict,
-            name_boost=settings.retrieval_meta_name_boost,
-        )
-    if settings.rerank_enabled:
-        candidates = await rerank_hits(rewritten.text, candidates, settings.retrieval_final_top_k)
-    return candidates[:top_k]
+    return await _search_kb_content(db, kb_id, query, top_k, history_queries=history_queries)
 
 
 def should_abstain(hits: list[SearchHit]) -> bool:
@@ -121,6 +223,9 @@ def should_abstain(hits: list[SearchHit]) -> bool:
     与余弦不同量纲，拿它做阈值会把噪声当依据。
     """
     if settings.retrieval_min_score <= 0:
+        return False
+    # 精确条文直查是词面证据（没有 dense 分），不能因为阈值把它判成无依据。
+    if any(getattr(hit, "score_kind", "") == "exact" for hit in hits):
         return False
     dense_scores = [h.dense_score for h in hits if h.dense_score is not None]
     if not dense_scores:

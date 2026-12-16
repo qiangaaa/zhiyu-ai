@@ -57,24 +57,98 @@ _CN_STAGE_RE = re.compile(r"第\s*([一二三四五六七八九十百零〇\d]{1
 _MONTH_RE = re.compile(r"(20\d{2})\s*[-年/.]\s*(\d{1,2})(?!\d)\s*月?")
 # 2024年
 _YEAR_RE = re.compile(r"(20\d{2})\s*年")
+# 《书名》精确引用与第X条；法条常用中文数字，也兼容阿拉伯数字与空格。
+_BOOK_TITLE_RE = re.compile(r"《([^》]{1,80})》")
+_ARTICLE_RE = re.compile(
+    r"第\s*([零〇一二两三四五六七八九十百千万\d]+)\s*条"
+    r"(?:\s*之\s*([零〇一二三四五六七八九十百千万\d]+))?"
+)
+# 这些文件名片段太泛，未加书名号时不能仅凭子串命中就抢路由。
+_GENERIC_BOOK_NAMES = frozenset({"制度", "手册", "规定", "办法", "通知", "指南", "说明", "文档"})
 
 
 def _cn_number(text: str) -> str:
-    """中文数字转阿拉伯数字串：十二→12、二十三→23、三→3、3→3。"""
+    """中文数字转阿拉伯数字串：十二→12、二十三→23、一百零二→102、3→3。"""
     if text.isdigit():
         return str(int(text))
     total = 0
+    section = 0
     current = 0
     for char in text:
-        if char in _CN_DIGITS:
-            current = _CN_DIGITS[char]
+        if char in _CN_DIGITS or char == "两":
+            current = _CN_DIGITS.get(char, 2)
         elif char == "十":
-            total += (current or 1) * 10
+            section += (current or 1) * 10
             current = 0
         elif char == "百":
-            total += (current or 1) * 100
+            section += (current or 1) * 100
             current = 0
-    return str(total + current)
+        elif char == "千":
+            section += (current or 1) * 1000
+            current = 0
+        elif char == "万":
+            total += (section + current) * 10000
+            section = 0
+            current = 0
+    return str(total + section + current)
+
+
+def book_titles(text: str) -> tuple[str, ...]:
+    """抽取查询里《书名》形式的精确书名；返回去重后的归一化书名。"""
+    titles = [match.strip() for match in _BOOK_TITLE_RE.findall(normalize(text)) if match.strip()]
+    return tuple(dict.fromkeys(titles))
+
+
+def article_numbers(text: str) -> tuple[int, ...]:
+    """抽取“第X条”并规范成阿拉伯数字；兼容中文数字、空格与“第X条之一”。
+
+    只返回条文号整数，供精确匹配；不匹配“第几条”这种没有具体数字的问法。
+    """
+    numbers: list[int] = []
+    for match in _ARTICLE_RE.finditer(normalize(text)):
+        number = int(_cn_number(match.group(1)))
+        if number > 0 and number not in numbers:
+            numbers.append(number)
+    return tuple(numbers)
+
+
+def _book_name_variants(filename: str) -> tuple[str, ...]:
+    """由文件名生成书名变体，容忍扩展名、年份括号与“中华人民共和国”前缀。"""
+    name = normalize(filename or "")
+    name = re.sub(r"\.[a-z0-9]{1,8}$", "", name)
+    name = re.sub(r"（[^）]*）|\([^)]*\)", "", name)
+    name = re.sub(r"[《》〈〉【】\[\]（）()\s]+", "", name)
+    if not name:
+        return ()
+    variants = {name}
+    if name.startswith("中华人民共和国") and len(name) > len("中华人民共和国"):
+        variants.add(name[len("中华人民共和国"):])
+    return tuple(v for v in variants if v and v not in _GENERIC_BOOK_NAMES)
+
+
+def document_matches_book(query: str, filename: str) -> bool:
+    """判断查询是否明确指向某个文档（按书名号书名或文件名变体子串）。
+
+    刻意只做确定性规则、不调模型：法规/手册场景要靠书名稳定定位，不能把
+    “《民法典》第577条”交给向量相似度碰运气。未加书名号时要求书名变体
+    至少 2 字且不是“制度/手册”等泛词，避免普通提问被泛文件名抢路由。
+    """
+    normalized_query = normalize(query)
+    if not normalized_query:
+        return False
+    plain_query = re.sub(r"[《》〈〉【】\[\]（）()\s]+", "", normalized_query)
+    titles = book_titles(normalized_query)
+    variants = _book_name_variants(filename)
+    for title in titles:
+        if not title:
+            continue
+        for variant in variants:
+            if title in variant or variant in title:
+                return True
+    for variant in variants:
+        if len(variant) >= 2 and variant in plain_query:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -132,6 +206,9 @@ class RewrittenQuery:
     tags: tuple[StageTag, ...] = ()
     terms: tuple[str, ...] = ()
     used_history: bool = False
+    # 精确引用：书名号书名与“第X条”条文号，供元数据加权和条文直查使用。
+    books: tuple[str, ...] = ()
+    articles: tuple[int, ...] = ()
 
     @property
     def families(self) -> set[str]:
@@ -172,7 +249,7 @@ def rewrite(query: str, history_queries: list[str] | None = None) -> RewrittenQu
     terms = tuple(dict.fromkeys(tokenize(text)))
     return RewrittenQuery(
         text=text, original=original, tags=tuple(tags), terms=terms,
-        used_history=used_history,
+        used_history=used_history, books=book_titles(text), articles=article_numbers(text),
     )
 
 
@@ -201,8 +278,14 @@ def apply_metadata_boost(
     stage_family_boost: float = 0.0,
     stage_conflict: float = 0.4,
     name_boost: float = 0.3,
+    book_boost: float = 0.0,
+    article_boost: float = 0.0,
 ) -> list[SearchHit]:
     """按文档元数据（文件名）对融合结果加权，返回重排后的新列表。
+
+    精确引用加权：查询命中书名（《书名》或文件名变体）与“第X条”时，
+    分别提高同书切片和包含该条文的切片；只有两个信号都命中才会叠加
+    到最高倍率。正值默认 0，由检索配置显式开启，便于淘汰线上止血。
 
     只调排序不改召回：被降权的切片仍在候选池里，只是往后排——避免因为
     文件名不含阶段词就把真正相关的正文彻底踢掉（元数据是弱信号，不是过滤器）。
@@ -214,6 +297,7 @@ def apply_metadata_boost(
     # 冲突降权只看阶段类（p3/v2/第3阶段），日期类不参与——问 2024 年的问题时
     # 把 2026 年的文档直接乘 0.6，会误伤真正相关的内容。
     query_stage_families = {t.family for t in rewritten.tags if t.kind == "stage"}
+    query_articles = set(rewritten.articles)
     boosted: list[SearchHit] = []
     for hit in hits:
         name = normalize(doc_names.get(hit.document_id, ""))
@@ -233,6 +317,11 @@ def apply_metadata_boost(
             coverage = _name_coverage(rewritten.terms, name)
             if coverage:
                 multiplier *= 1 + name_boost * coverage
+            # 书名/文件名变体命中，及切片正文包含目标条文号：两个独立精确信号。
+            if book_boost and document_matches_book(rewritten.text, name):
+                multiplier *= 1 + book_boost
+            if article_boost and query_articles and query_articles & set(article_numbers(hit.content)):
+                multiplier *= 1 + article_boost
         if abs(multiplier - 1.0) < 1e-9:
             boosted.append(hit)
             continue

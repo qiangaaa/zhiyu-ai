@@ -39,7 +39,9 @@ def test_stop_limits():
 
 def test_general_chat_is_fixed():
     p = general_chat_params()
-    assert p.temperature == 0.7 and p.max_tokens == 2048
+    # 通用对话兜底输出上限提升到 8192，避免长代码/长文档在 2048 处被截断；
+    # ModelParams 自身默认值仍保持 2048，供工作室模型默认层使用。
+    assert p.temperature == 0.7 and p.max_tokens == 8192
     # 修改副本不得改变常量
     p.temperature = 0.1
     assert GENERAL_CHAT_PARAMS.temperature == 0.7

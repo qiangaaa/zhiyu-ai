@@ -41,8 +41,11 @@ class ModelParams(BaseModel):
 
 
 # 通用对话参数写死在代码中（非配置项），避免被误改。
+# 输出上限从 2048 提高到 8192：长代码/长文档回答常在 2048 处被上游按
+# finish_reason=length 截断；模型默认层显式配置的 max_tokens 仍优先使用，
+# 历史输入预算由 context_budget 按输出上限自动收紧。
 GENERAL_CHAT_PARAMS = ModelParams(
-    temperature=0.7, top_p=0.9, max_tokens=2048,
+    temperature=0.7, top_p=0.9, max_tokens=8192,
     presence_penalty=0.0, frequency_penalty=0.0,
     stop=[], seed=None, enable_thinking=False,
 )
