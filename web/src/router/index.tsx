@@ -13,7 +13,7 @@ import { KnowledgeBasePage } from "@/features/placeholder/KnowledgeBasePage";
 import { StudioEditorPage } from "@/features/studio/StudioEditorPage";
 import { AppChatPage } from "@/features/studio/AppChatPage";
 import { ChatPage } from "@/features/chat/ChatPage";
-import { GeneralKbAdminPage } from "@/features/chat/GeneralKbAdminPage";
+import { InternalKnowledgePage } from "@/features/studio/InternalKnowledgePage";
 import { AccountPage } from "@/features/account/AccountPage";
 import { CollabPage } from "@/features/collab/CollabPage";
 import { AgentWorkbenchPage } from "@/features/agent/AgentWorkbenchPage";
@@ -66,6 +66,8 @@ export function AppRouter() {
       <Route path="/studio" element={<StudioHomePage />} />
       <Route path="/studio/workspace" element={<StudioWorkspacePage />} />
       <Route path="/studio/kb" element={<KnowledgeBasePage />} />
+      <Route path="/studio/kb/internal" element={<RequireAdmin><InternalKnowledgePage /></RequireAdmin>} />
+      <Route path="/chat/knowledge" element={<RequireAdmin><Navigate to="/studio/kb/internal" replace /></RequireAdmin>} />
       <Route path="/studio/create" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/edit" element={<StudioEditorPage />} />
       <Route path="/studio/app/:id/chat" element={<AppChatPage />} />
@@ -79,7 +81,6 @@ export function AppRouter() {
       {FEATURES.agent && <Route path="/agent/builder/:agentId" element={<Navigate to="/agent" replace />} />}
     </Route>
     <Route element={<RequireAuth><AppShell /></RequireAuth>}>
-      <Route path="/chat/knowledge" element={<RequireAdmin><GeneralKbAdminPage /></RequireAdmin>} />
       <Route path="/account" element={<AccountPage />} />
       <Route path="/settings" element={<SettingsPage />} />
     <Route path="/admin/users" element={<RequireAdmin><UserAdminPage /></RequireAdmin>} />

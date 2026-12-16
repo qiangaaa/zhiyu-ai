@@ -18,13 +18,11 @@ export function TopNav() {
   const toast = useToast();
   const path = location.pathname;
 
-  const current: NavItem[] = path.startsWith("/chat/knowledge")
-    ? [{ label: "内部知识库管理", icon: "book", path: "/chat/knowledge" }]
-    : path.startsWith("/admin")
-      ? [{ label: "管理后台", icon: "shield", path: path }]
-      : path === "/account"
-        ? [{ label: "用户中心", icon: "user", path: "/account" }]
-        : [{ label: "设置", icon: "settings", path: "/settings" }];
+  const current: NavItem[] = path.startsWith("/admin")
+    ? [{ label: "管理后台", icon: "shield", path }]
+    : path === "/account"
+      ? [{ label: "用户中心", icon: "user", path: "/account" }]
+      : [{ label: "设置", icon: "settings", path: "/settings" }];
 
   const links: NavItem[] = [
     { label: "通用对话", icon: "message", path: "/chat" },

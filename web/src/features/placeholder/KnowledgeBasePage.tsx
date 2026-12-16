@@ -1313,7 +1313,7 @@ export function KnowledgeBasePage() {
               <button
                 type="button"
                 className="kbp-btn kbp-btn-ghost"
-                onClick={() => navigate("/chat/knowledge")}
+                onClick={() => navigate("/studio/kb/internal")}
                 title="管理员：管理通用对话使用的内部知识库"
               >
                 <Icon name="settings" size="sm" />
