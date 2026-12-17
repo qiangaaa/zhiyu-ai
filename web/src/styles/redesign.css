@@ -245,6 +245,27 @@
 }
 .ws-side-inner { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .ws-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 9px; }
+.ws-side-head-right { display: flex; align-items: center; gap: 7px; }
+.ws-sidebar-collapse {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.68);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.ws-sidebar-collapse:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+/* 图标表只有 chevron-right，旋转 180° 作为手动收起的“<”。 */
+.ws-sidebar-collapse .icon { width: 14px; height: 14px; transform: rotate(180deg); }
 .ws-side-title { font-size: 10px; font-weight: 650; letter-spacing: 0.11em; color: rgba(255, 255, 255, 0.46); }
 .ws-side-local { display: inline-flex; align-items: center; gap: 4px; font-size: 8.5px; color: rgba(255, 255, 255, 0.34); }
 .ws-side-local .dot { width: 5px; height: 5px; border-radius: 50%; background: #22c58b; box-shadow: 0 0 0 3px rgba(34, 197, 139, 0.12); }

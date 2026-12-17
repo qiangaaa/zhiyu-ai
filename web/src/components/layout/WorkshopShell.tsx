@@ -105,7 +105,20 @@ export function WorkshopShell() {
           <div className="ws-side-inner">
             <div className="ws-side-head">
               <span className="ws-side-title">工作空间</span>
-              <span className="ws-side-local"><span className="dot" />本地运行</span>
+              <div className="ws-side-head-right">
+                <span className="ws-side-local"><span className="dot" />本地运行</span>
+                {isAppChat ? (
+                  <button
+                    type="button"
+                    className="ws-sidebar-collapse"
+                    aria-label="收起工作空间侧栏"
+                    title="收起侧栏"
+                    onClick={() => setSidebarCollapsed(true)}
+                  >
+                    <Icon name="chevron-right" />
+                  </button>
+                ) : null}
+              </div>
             </div>
             <nav className="ws-module-nav" aria-label="个人工坊模块">
               {MODULE_NAV.map((item) => (
