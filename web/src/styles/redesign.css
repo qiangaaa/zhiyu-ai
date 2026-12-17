@@ -206,8 +206,11 @@
   color: #fff;
 }
 .ws-sidebar-expand .icon { width: 16px; height: 16px; }
-/* 侧栏收起时给左上角“>”按钮留出位置，应用历史栏和对话面板继续铺满右侧。 */
-.ws-shell-sidebar-collapsed .ws-content .ac-page { padding-left: 44px; }
+/* 侧栏收起时整个个人工坊内容区左侧留出“>”按钮位置，所有页面统一适配。 */
+.ws-shell-sidebar-collapsed .ws-content { padding-left: 44px; padding-right: 44px; }
+.ws-content-frame { flex: 1; min-width: 0; min-height: 0; width: 100%; display: flex; flex-direction: column; overflow: hidden; }
+/* 收起侧栏后页面不直接贴满超宽视口：统一限宽并居中，保留可读的对话和表单行宽。 */
+.ws-shell-sidebar-collapsed .ws-content-frame { max-width: 1400px; margin: 0 auto; }
 .ws-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
 /* 协作与 Agent 本轮先保留既有浅色页面内容，等模块页统一改造时再换新皮肤。 */
 .ws-content-legacy { background: #f5f7fb; overflow-y: auto; }

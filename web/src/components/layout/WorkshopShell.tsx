@@ -32,6 +32,22 @@ const MODULE_NAV: ModuleNav[] = [
   { key: "agent", label: "Agent 工作台", icon: "spark", path: "/agent" },
 ];
 
+/** 个人工坊侧栏折叠状态在浏览器本地保存，页面之间与刷新后保持用户选择。 */
+const WORKSHOP_SIDEBAR_STORAGE_KEY = "zhiyu.workshop.sidebar-collapsed";
+
+/** 读取侧栏初始状态：应用对话始终自动收起，其余页面沿用上次手动选择（默认展开）。 */
+function readWorkshopSidebarCollapsed(isAppChat: boolean): boolean {
+  if (isAppChat) return true;
+  try {
+    const stored = window.localStorage.getItem(WORKSHOP_SIDEBAR_STORAGE_KEY);
+    if (stored === "1") return true;
+    if (stored === "0") return false;
+  } catch {
+    // 浏览器禁用本地存储时退回默认展开，不影响手动按钮使用。
+  }
+  return false;
+}
+
 /** 根据路由判断当前所在模块，用于侧栏高亮。 */
 function resolveSection(pathname: string): ModuleNav["key"] {
   if (pathname === "/studio") return "home";
@@ -46,14 +62,23 @@ export function WorkshopShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const section = resolveSection(location.pathname);
-  /** 应用对话页默认收起最左侧工作空间侧栏，仅保留左上角展开按钮。 */
+  /** 应用对话页自动收起最左侧工作空间侧栏；其余个人工坊页面沿用用户手动选择。 */
   const isAppChat = /^\/studio\/app\/[^/]+\/chat\/?$/.test(location.pathname);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(isAppChat);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readWorkshopSidebarCollapsed(isAppChat));
 
-  // 进入应用对话自动收起；离开该页面恢复展开，避免影响其他个人工坊页面。
+  // 进入应用对话自动收起；离开时保留当前状态，由用户通过“>”/“<”手动展开或收起。
   useEffect(() => {
-    setSidebarCollapsed(isAppChat);
+    if (isAppChat) setSidebarCollapsed(true);
   }, [isAppChat, location.pathname]);
+
+  // 手动选择在页面间与刷新后保持；localStorage 不可用时静默退化。
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WORKSHOP_SIDEBAR_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
+    } catch {
+      // 忽略隐私模式/存储配额导致的异常。
+    }
+  }, [sidebarCollapsed]);
 
   // 应用对话中打开/新建会话时，AppChatPage 通知外壳重新收拢最左侧栏。
   useEffect(() => {
@@ -107,17 +132,15 @@ export function WorkshopShell() {
               <span className="ws-side-title">工作空间</span>
               <div className="ws-side-head-right">
                 <span className="ws-side-local"><span className="dot" />本地运行</span>
-                {isAppChat ? (
-                  <button
-                    type="button"
-                    className="ws-sidebar-collapse"
-                    aria-label="收起工作空间侧栏"
-                    title="收起侧栏"
-                    onClick={() => setSidebarCollapsed(true)}
-                  >
-                    <Icon name="chevron-right" />
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  className="ws-sidebar-collapse"
+                  aria-label="收起工作空间侧栏"
+                  title="收起侧栏"
+                  onClick={() => setSidebarCollapsed(true)}
+                >
+                  <Icon name="chevron-right" />
+                </button>
               </div>
             </div>
             <nav className="ws-module-nav" aria-label="个人工坊模块">
@@ -161,7 +184,7 @@ export function WorkshopShell() {
           </div>
         </aside>
         <div className={cn("ws-content", (section === "collab" || section === "agent") && "ws-content-legacy")}>
-          {sidebarCollapsed && isAppChat ? (
+          {sidebarCollapsed ? (
             <button
               type="button"
               className="ws-sidebar-expand"
@@ -172,7 +195,10 @@ export function WorkshopShell() {
               <Icon name="chevron-right" />
             </button>
           ) : null}
-          <Outlet />
+          {/* 页面内容在个人工坊内容区内统一承载；侧栏收起后由外层限制最大宽度并居中，避免页面被横向拉长。 */}
+          <div className="ws-content-frame">
+            <Outlet />
+          </div>
         </div>
       </div>
     </div>
