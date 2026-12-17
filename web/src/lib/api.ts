@@ -128,11 +128,14 @@ async function request<T>(path: string, options: RequestInit = {}, retry = true)
   } catch {
     throw new ApiError(0, "无法连接到服务，请确认后端（127.0.0.1:8080）和 Redis 已启动");
   }
-  if (response.status === 401 && retry && !["/auth/login", "/auth/refresh", "/auth/logout"].includes(path)) {
+  // 改密接口的 401 表示“当前密码不正确”，属于业务校验失败，不能触发 refresh/expireSession。
+  const skipAuthRecovery = path === "/user/change-password";
+  if (response.status === 401 && retry && !skipAuthRecovery
+    && !["/auth/login", "/auth/refresh", "/auth/logout"].includes(path)) {
     await refreshRequest();
     return request<T>(path, options, false);
   }
-  if (response.status === 401) expireSession();
+  if (response.status === 401 && !skipAuthRecovery) expireSession();
   return parseResponse<T>(response);
 }
 
@@ -268,6 +271,10 @@ export const generalApi = {
   groups: () => request<ConversationGroup[]>("/general/groups"),
   createGroup: (name: string) =>
     request<ConversationGroup>("/general/groups", { method: "POST", body: JSON.stringify({ name }) }),
+  renameGroup: (groupId: string, name: string) =>
+    request<ConversationGroup>(`/general/groups/${groupId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  deleteGroup: (groupId: string) =>
+    request<{ moved_sessions: number }>(`/general/groups/${groupId}`, { method: "DELETE" }),
   batch: (body: { ids: string[]; action: "delete" | "move" | "pin" | "unpin"; group_id?: string | null }) =>
     request<{ updated?: number; deleted?: number }>("/general/sessions/batch", { method: "POST", body: JSON.stringify(body) }),
   fork: (sessionId: string) =>
@@ -289,6 +296,11 @@ export const generalAdminApi = {
       method: "PATCH", body: JSON.stringify(body),
     }),
   deleteCategory: (id: string) => request<null>(`/general/admin/categories/${id}`, { method: "DELETE" }),
+  orphanKbs: () => request<{
+    id: string; name: string; doc_count: number; size_bytes: number; created_at: string | null;
+  }[]>("/general/admin/orphan-knowledge-bases"),
+  deleteOrphanKb: (id: string) =>
+    request<null>(`/general/admin/orphan-knowledge-bases/${id}`, { method: "DELETE" }),
   createKb: (categoryId: string, body: {
     name: string; description?: string; chunk_size?: number; chunk_overlap?: number;
   }) => request<{ id: string; name: string }>(`/general/admin/categories/${categoryId}/knowledge-bases`, {

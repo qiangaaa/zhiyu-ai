@@ -36,6 +36,9 @@ import "./general-chat.css";
 const MAX_TITLE_LENGTH = 100;
 /** 分组名称与服务端约束保持一致：1–40 字。 */
 const MAX_GROUP_NAME_LENGTH = 40;
+/** 通用对话模型/深度思考偏好的本地记忆键；刷新后恢复上次选择。 */
+const MODEL_PREFERENCE_KEY = "zhiyu.general.model";
+const THINKING_PREFERENCE_KEY = "zhiyu.general.thinking";
 /** 距消息区底部多少像素内仍视为“贴底”，用于流式输出时自动跟随。 */
 const STICK_THRESHOLD = 80;
 /** 历史菜单宽度与估算高度：用于把浮层限制在视口内，避免被裁切。 */
@@ -319,8 +322,8 @@ export function ChatPage() {
 
   // ── 输入框与流式生成 ─────────────────────────────────────────
   const [draft, setDraft] = useState("");
-  const [modelId, setModelId] = useState("");
-  const [thinking, setThinking] = useState(false);
+  const [modelId, setModelId] = useState(() => localStorage.getItem(MODEL_PREFERENCE_KEY) ?? "");
+  const [thinking, setThinking] = useState(() => localStorage.getItem(THINKING_PREFERENCE_KEY) === "1");
   const [streamText, setStreamText] = useState("");
   const [streamReasoning, setStreamReasoning] = useState("");
   const [streamRefs, setStreamRefs] = useState<MessageReferenceItem[]>([]);
@@ -336,6 +339,12 @@ export function ChatPage() {
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [groupCreating, setGroupCreating] = useState(false);
+  /** 分组管理弹窗状态：空分组也能在这里重命名或删除。 */
+  const [groupManagerOpen, setGroupManagerOpen] = useState(false);
+  const [groupEditingId, setGroupEditingId] = useState<string | null>(null);
+  const [groupEditValue, setGroupEditValue] = useState("");
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupDeleteTarget, setGroupDeleteTarget] = useState<ConversationGroup | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set<string>());
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
@@ -595,6 +604,14 @@ export function ChatPage() {
   useEffect(() => {
     if (activeModel && !activeModel.supports_thinking && thinking) setThinking(false);
   }, [activeModel, thinking]);
+
+  /** 记住模型与深度思考偏好；只在本机浏览器保存，不影响其他账号或设备。 */
+  useEffect(() => {
+    if (modelId) localStorage.setItem(MODEL_PREFERENCE_KEY, modelId);
+  }, [modelId]);
+  useEffect(() => {
+    localStorage.setItem(THINKING_PREFERENCE_KEY, thinking ? "1" : "0");
+  }, [thinking]);
 
   /** 模型列表加载失败时给出一次明确提示，避免输入框底部只剩空下拉。 */
   useEffect(() => {
@@ -865,6 +882,89 @@ export function ChatPage() {
       toast(errorText(error, "创建分组失败"));
     } finally {
       setGroupCreating(false);
+    }
+  };
+
+  /** 打开分组管理弹窗并刷新列表，保证空分组也能被看到和清理。 */
+  const openGroupManager = () => {
+    setGroupEditingId(null);
+    setGroupDeleteTarget(null);
+    setGroupManagerOpen(true);
+    void loadGroups();
+  };
+
+  /** 关闭分组管理弹窗；有请求进行中时不关闭，避免状态丢失。 */
+  const closeGroupManager = () => {
+    if (groupBusy) return;
+    setGroupManagerOpen(false);
+    setGroupEditingId(null);
+    setGroupDeleteTarget(null);
+  };
+
+  /** 进入分组名称的内联编辑态。 */
+  const startGroupRename = (group: ConversationGroup) => {
+    setGroupDeleteTarget(null);
+    setGroupEditingId(group.id);
+    setGroupEditValue(group.name);
+  };
+
+  /** 保存分组重命名：本地校验长度/重名，成功后同步侧栏分组列表。 */
+  const saveGroupRename = async (group: ConversationGroup): Promise<void> => {
+    if (groupBusy) return;
+    const name = groupEditValue.trim();
+    if (!name) {
+      toast("请输入分组名称");
+      return;
+    }
+    if (name.length > MAX_GROUP_NAME_LENGTH) {
+      toast(`分组名称不能超过 ${MAX_GROUP_NAME_LENGTH} 字`);
+      return;
+    }
+    if (name === group.name) {
+      setGroupEditingId(null);
+      return;
+    }
+    if (groups.some((item) => item.id !== group.id && item.name === name)) {
+      toast("已存在同名分组");
+      return;
+    }
+    setGroupBusy(true);
+    try {
+      const updated = await generalApi.renameGroup(group.id, name);
+      setGroups((prev) => prev.map((item) => (item.id === group.id ? { ...item, ...updated } : item)));
+      setGroupEditingId(null);
+      toast("分组已重命名");
+    } catch (error) {
+      toast(errorText(error, "重命名分组失败"));
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
+  /** 确认删除分组：服务端把组内会话移到未分组，本地同步会话和当前对话。 */
+  const confirmGroupDelete = async (): Promise<void> => {
+    const group = groupDeleteTarget;
+    if (!group || groupBusy) return;
+    setGroupBusy(true);
+    try {
+      const result = await generalApi.deleteGroup(group.id);
+      setGroups((prev) => prev.filter((item) => item.id !== group.id));
+      setSessions((prev) => prev.map((session) => (
+        session.group_id === group.id ? { ...session, group_id: null } : session
+      )));
+      setCurrent((prev) => (
+        prev && prev.group_id === group.id ? { ...prev, group_id: null } : prev
+      ));
+      setGroupDeleteTarget(null);
+      setGroupEditingId(null);
+      toast(result.moved_sessions > 0
+        ? `分组已删除，${result.moved_sessions} 个会话已移到未分组`
+        : "分组已删除");
+      void loadSessions();
+    } catch (error) {
+      toast(errorText(error, "删除分组失败"));
+    } finally {
+      setGroupBusy(false);
     }
   };
 
@@ -1298,6 +1398,15 @@ export function ChatPage() {
             <div className="gc-side-head">
               <span className="gc-side-title">我的对话</span>
               <span className="gc-side-count" title="对话总数">{sessions.length}</span>
+              <button
+                type="button"
+                className="gc-group-manage"
+                title="管理分组"
+                aria-label="管理分组"
+                onClick={openGroupManager}
+              >
+                <Icon name="layers" />
+              </button>
               <button
                 type="button"
                 className="gc-side-close"
@@ -1949,6 +2058,144 @@ export function ChatPage() {
           }}
           onConfirm={() => void confirmDelete()}
         />
+      ) : null}
+
+      {groupManagerOpen ? createPortal(
+        <div
+          className="gc-dialog-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeGroupManager();
+          }}
+        >
+          <div
+            className="gc-dialog gc-group-manager"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gc-group-manager-title"
+          >
+            <div className="gc-group-manager-head">
+              <h3 id="gc-group-manager-title">管理分组</h3>
+              <button
+                type="button"
+                className="gc-group-close"
+                aria-label="关闭分组管理"
+                title="关闭"
+                disabled={groupBusy}
+                onClick={closeGroupManager}
+              >
+                <Icon name="x" />
+              </button>
+            </div>
+            <p>删除分组后，组内会话会移到未分组，不会删除会话。</p>
+            {groups.length === 0 ? (
+              <div className="gc-group-empty">
+                还没有分组。可以在会话菜单的「移动到分组」中新建。
+              </div>
+            ) : (
+              <div className="gc-group-list">
+                {groups.map((group) => {
+                  const editing = groupEditingId === group.id;
+                  const pendingDelete = groupDeleteTarget?.id === group.id;
+                  return (
+                    <div
+                      className={cn("gc-group-row", pendingDelete && "confirming")}
+                      key={group.id}
+                    >
+                      {editing ? (
+                        <>
+                          <input
+                            className="gc-group-rename-input"
+                            value={groupEditValue}
+                            maxLength={MAX_GROUP_NAME_LENGTH}
+                            autoFocus
+                            aria-label={`重命名分组：${group.name}`}
+                            disabled={groupBusy}
+                            onChange={(event) => setGroupEditValue(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                void saveGroupRename(group);
+                              } else if (event.key === "Escape") {
+                                setGroupEditingId(null);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="gc-btn gc-btn-ghost"
+                            disabled={groupBusy}
+                            onClick={() => setGroupEditingId(null)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="gc-btn gc-btn-primary"
+                            disabled={groupBusy || !groupEditValue.trim()}
+                            onClick={() => void saveGroupRename(group)}
+                          >
+                            {groupBusy ? "保存中…" : "保存"}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="gc-group-name" title={group.name}>{group.name}</span>
+                          <span className="gc-group-count">{group.session_count ?? 0} 个会话</span>
+                          <button
+                            type="button"
+                            className="gc-btn gc-btn-ghost"
+                            disabled={groupBusy}
+                            onClick={() => startGroupRename(group)}
+                          >
+                            重命名
+                          </button>
+                          <button
+                            type="button"
+                            className="gc-btn gc-btn-ghost gc-group-delete-btn"
+                            disabled={groupBusy}
+                            onClick={() => {
+                              setGroupEditingId(null);
+                              setGroupDeleteTarget(group);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {groupDeleteTarget ? (
+              <div className="gc-group-delete-confirm" role="alertdialog" aria-label="确认删除分组">
+                <p>
+                  确定删除分组「{groupDeleteTarget.name}」吗？
+                  <b>{groupDeleteTarget.session_count ?? 0}</b> 个会话会移到未分组。
+                </p>
+                <div className="gc-dialog-actions">
+                  <button
+                    type="button"
+                    className="gc-btn gc-btn-ghost"
+                    disabled={groupBusy}
+                    onClick={() => setGroupDeleteTarget(null)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="gc-btn gc-btn-danger"
+                    disabled={groupBusy}
+                    onClick={() => void confirmGroupDelete()}
+                  >
+                    {groupBusy ? "删除中…" : "确认删除"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

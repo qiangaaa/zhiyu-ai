@@ -414,6 +414,55 @@ def test_groups_create_conflict_list_counts_and_order(client, env):
         ).status_code == 422
 
 
+def test_group_rename_and_delete_moves_sessions_to_ungrouped(client, env):
+    """分组成员可重名校验、重命名；删除分组会把会话移回未分组并写审计。"""
+    h, h_other = env["h"], env["h_other"]
+    group_id = _create_group(client, h, "学习")
+    sid = _new_session(client, h, "分组内会话")
+    assert client.patch(
+        f"{GENERAL}/sessions/{sid}", json={"group_id": group_id}, headers=h
+    ).status_code == 200
+
+    renamed = client.patch(
+        f"{GENERAL}/groups/{group_id}", json={"name": "  深度研究  "}, headers=h
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["data"]["name"] == "深度研究"
+    assert renamed.json()["data"]["session_count"] == 1
+
+    # 同一用户改成重名分组返回 409，名称边界仍由请求模型校验。
+    work_id = _create_group(client, h, "工作")
+    duplicate = client.patch(
+        f"{GENERAL}/groups/{group_id}", json={"name": "工作"}, headers=h
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["message"] == "分组名称已存在"
+    assert client.patch(
+        f"{GENERAL}/groups/{group_id}", json={"name": "   "}, headers=h
+    ).status_code == 422
+
+    # 跨用户不能重命名或删除分组。
+    assert client.patch(
+        f"{GENERAL}/groups/{group_id}", json={"name": "越权"}, headers=h_other
+    ).status_code == 404
+    assert client.delete(f"{GENERAL}/groups/{group_id}", headers=h_other).status_code == 404
+
+    deleted = client.delete(f"{GENERAL}/groups/{group_id}", headers=h)
+    assert deleted.status_code == 200
+    assert deleted.json()["data"]["moved_sessions"] == 1
+    groups = client.get(f"{GENERAL}/groups", headers=h).json()["data"]
+    assert group_id not in [group["id"] for group in groups]
+    messages = client.get(f"{GENERAL}/sessions/{sid}", headers=h).json()["data"]
+    assert messages["group_id"] is None
+    assert _create_group(client, h, "深度研究") != group_id
+
+    audits = _audit_rows(client, action="general.group.update")
+    assert any(row.target_id == group_id and row.detail == {"name": "深度研究"} for row in audits)
+    deletes = _audit_rows(client, action="general.group.delete")
+    assert any(row.target_id == group_id and row.detail == {"moved_sessions": 1} for row in deletes)
+    assert work_id in [group["id"] for group in groups]
+
+
 def test_batch_delete_cleans_messages_refs_and_audits(client, env):
     """批量删除：整批校验、清理消息/引用/摘要、写 batch_delete 审计且不含正文。"""
     h = env["h"]

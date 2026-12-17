@@ -283,6 +283,9 @@ export function StudioEditorPage() {
   const promptSectionRef = useRef<HTMLElement>(null);
   const modelSectionRef = useRef<HTMLElement>(null);
   const kbSectionRef = useRef<HTMLElement>(null);
+  /** 点击分区标签后的程序化滚动锁：滚动结束前不让 scroll-spy 覆盖点击目标。 */
+  const configScrollLockRef = useRef<ConfigSection | null>(null);
+  const configScrollTimerRef = useRef<number | null>(null);
   // 应用详情请求序号：用于丢弃过期响应（例如创建后立即发布时，旧详情请求不能覆盖已发布状态）。
   const loadRequestRef = useRef(0);
   // 当前调试请求的主动中止标记：点击“停止生成”后，若未产出内容则给出“已停止生成”提示。
@@ -842,6 +845,19 @@ export function StudioEditorPage() {
     const target = sectionRefs[key].current;
     setActiveSection(key);
     if (!container || !target) return;
+    // 锁定高亮到点击目标，避免滚动到底部时被 scroll-spy 改成“知识库绑定”。
+    configScrollLockRef.current = key;
+    if (configScrollTimerRef.current !== null) window.clearTimeout(configScrollTimerRef.current);
+    const releaseForKey = () => {
+      if (configScrollLockRef.current !== key) return;
+      configScrollLockRef.current = null;
+      if (configScrollTimerRef.current !== null) {
+        window.clearTimeout(configScrollTimerRef.current);
+        configScrollTimerRef.current = null;
+      }
+    };
+    container.addEventListener("scrollend", releaseForKey, { once: true });
+    configScrollTimerRef.current = window.setTimeout(releaseForKey, 900);
     // 窄屏堆叠布局下配置区不再内部滚动，改为滚动外层页面到目标卡片。
     if (container.scrollHeight <= container.clientHeight + 1) {
       target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -856,6 +872,8 @@ export function StudioEditorPage() {
   const handleConfigScroll = () => {
     const container = configScrollRef.current;
     if (!container) return;
+    // 标签点击触发的平滑滚动期间保留目标高亮，滚动结束后再恢复滚动监听。
+    if (configScrollLockRef.current) return;
     const containerTop = container.getBoundingClientRect().top;
     let current: ConfigSection = "basic";
     for (const tab of CONFIG_TABS) {

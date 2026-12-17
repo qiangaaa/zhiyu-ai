@@ -113,6 +113,28 @@
   line-height: 1.4;
 }
 
+.gc-group-manage {
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex: none;
+}
+
+.gc-group-manage:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.gc-group-manage .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .gc-side-close {
   display: none;
   width: 26px;
@@ -2153,9 +2175,156 @@
   background: #d63b41;
 }
 
+.gc-btn-primary {
+  background: #3b5bfd;
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(59, 91, 253, 0.22);
+}
+
+.gc-btn-primary:hover:not(:disabled) {
+  background: #304fe8;
+}
+
 .gc-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* ── 分组管理弹窗 ───────────────────────────────────────────── */
+.gc-group-manager {
+  width: min(520px, 94vw);
+  max-height: min(78vh, 620px);
+  overflow: auto;
+}
+
+.gc-group-manager-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.gc-group-manager-head h3 {
+  margin: 0;
+}
+
+.gc-group-close {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  color: #667085;
+  background: #f7f9fd;
+  border: 1px solid #e8edf6;
+}
+
+.gc-group-close:hover:not(:disabled) {
+  color: #1c2740;
+  background: #eef3fb;
+}
+
+.gc-group-close .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.gc-group-empty {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #f7f9fd;
+  border: 1px dashed #dce4f0;
+  color: #667085;
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.gc-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.gc-group-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid #e8edf6;
+  border-radius: 11px;
+  background: #fbfcff;
+}
+
+.gc-group-row.confirming {
+  border-color: #f6c9c8;
+  background: #fff8f7;
+}
+
+.gc-group-name {
+  min-width: 0;
+  flex: 1;
+  color: #1c2740;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-group-count {
+  color: #98a2b3;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.gc-group-row .gc-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  flex: none;
+}
+
+.gc-group-delete-btn {
+  color: #c43737;
+}
+
+.gc-group-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #cfd9ea;
+  border-radius: 8px;
+  outline: none;
+  color: #1c2740;
+  background: #fff;
+  font-size: 12px;
+}
+
+.gc-group-rename-input:focus {
+  border-color: #3b5bfd;
+  box-shadow: 0 0 0 3px rgba(59, 91, 253, 0.1);
+}
+
+.gc-group-delete-confirm {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 11px;
+  border: 1px solid #f6c9c8;
+  background: #fff8f7;
+}
+
+.gc-group-delete-confirm p {
+  margin: 0;
+  color: #7a3c3c;
+}
+
+.gc-group-delete-confirm b {
+  color: #c43737;
 }
 
 /* ── Select 弹层强制浅色（弹层 portal 到 body，不继承 .gc-app 变量）── */

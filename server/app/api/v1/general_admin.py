@@ -3,13 +3,14 @@
 普通用户的 /general/* 不含任何知识库 CRUD/列表/检索接口；内部 KB 的 owner
 由后端强制写系统账号，前端不能指定。
 """
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.v1.kb import _safe_path, ingest_documents
+from app.api.v1.kb import _safe_path, _upload_root, ingest_documents
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_admin
@@ -125,6 +126,54 @@ def delete_category(
     db.delete(category)
     db.commit()
     return ok(None, "分类已删除，知识库与文档已保留")
+
+
+@router.get("/orphan-knowledge-bases")
+def list_orphan_knowledge_bases(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """列出删分类后保留但已无分类入口的内部知识库，供管理员决定是否清理。"""
+    system_id = _system_user_id(db)
+    bound_ids = select(GeneralKbCategory.kb_id).where(GeneralKbCategory.kb_id.is_not(None))
+    rows = db.execute(
+        select(KnowledgeBase)
+        .where(KnowledgeBase.owner_id == system_id, ~KnowledgeBase.id.in_(bound_ids))
+        .order_by(KnowledgeBase.created_at.desc())
+    ).scalars().all()
+    return ok([
+        {
+            "id": kb.id,
+            "name": kb.name,
+            "doc_count": kb.doc_count,
+            "size_bytes": kb.size_bytes,
+            "created_at": kb.created_at.isoformat() if kb.created_at else None,
+        }
+        for kb in rows
+    ])
+
+
+@router.delete("/orphan-knowledge-bases/{kb_id}")
+def delete_orphan_knowledge_base(
+    kb_id: str,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """清理仍无分类关联的内部知识库及其文档/切片/文件；仍被分类引用时拒绝。"""
+    kb = _get_internal_kb(db, kb_id)
+    bound = db.execute(
+        select(GeneralKbCategory.id).where(GeneralKbCategory.kb_id == kb_id)
+    ).scalar_one_or_none()
+    if bound is not None:
+        raise BizError(409, "该内部知识库仍被分类使用，不能作为孤儿清理")
+    paths = document_service.delete_knowledge_base(db, kb)
+    db.commit()
+    for storage_key in paths:
+        _safe_path(storage_key).unlink(missing_ok=True)
+    kb_dir = _upload_root() / kb_id
+    if kb_dir.exists():
+        shutil.rmtree(kb_dir)
+    return ok(None, "未关联内部知识库已清理")
 
 
 @router.post("/categories/{category_id}/knowledge-bases")

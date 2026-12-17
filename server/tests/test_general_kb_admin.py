@@ -113,6 +113,31 @@ def test_internal_kb_owner_is_system_and_hidden_from_user(client, seeded_admin):
     assert hidden.status_code == 404
 
 
+def test_orphan_internal_kb_list_and_cleanup(client, seeded_admin):
+    """删除分类后保留的内部 KB 应出现在清理列表，并可被管理员显式删除。"""
+    gen, db = _session(client)
+    try:
+        _ensure_system(db)
+    finally:
+        db.close()
+        gen.close()
+    h = _headers(client, seeded_admin["username"], seeded_admin["password"])
+    category = client.post(f"{ADMIN}/categories", headers=h, json={"name": "待删除分类"}).json()["data"]
+    kb_id = client.post(f"{ADMIN}/categories/{category['id']}/knowledge-bases", headers=h, json={
+        "name": "保留的内部库",
+    }).json()["data"]["id"]
+    assert client.delete(f"{ADMIN}/categories/{category['id']}", headers=h).status_code == 200
+
+    orphans = client.get(f"{ADMIN}/orphan-knowledge-bases", headers=h)
+    assert orphans.status_code == 200
+    assert any(item["id"] == kb_id and item["name"] == "保留的内部库" for item in orphans.json()["data"])
+
+    cleaned = client.delete(f"{ADMIN}/orphan-knowledge-bases/{kb_id}", headers=h)
+    assert cleaned.status_code == 200
+    assert not any(item["id"] == kb_id for item in client.get(f"{ADMIN}/orphan-knowledge-bases", headers=h).json()["data"])
+    assert client.delete(f"{ADMIN}/orphan-knowledge-bases/{kb_id}", headers=h).status_code == 404
+
+
 def test_upload_and_delete_internal_document(client, seeded_admin):
     """上传走已签收流水线；文档不产生真人通知，删除清记录。"""
     gen, db = _session(client)

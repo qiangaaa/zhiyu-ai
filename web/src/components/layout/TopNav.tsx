@@ -2,7 +2,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { AvatarMenu } from "./AvatarMenu";
 import { Brand } from "./Brand";
 import { Icon } from "@/components/ui/Icon";
-import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -15,7 +14,6 @@ interface NavItem {
 export function TopNav() {
   const location = useLocation();
   const navigate = useNavigate();
-  const toast = useToast();
   const path = location.pathname;
 
   const current: NavItem[] = path.startsWith("/admin")
@@ -43,7 +41,14 @@ export function TopNav() {
     ))}
     <div className="nav-right">
       <span className="offline-badge">本地模型</span>
-      <button className="icon-btn" title="通知" onClick={() => toast("暂无新通知")}><Icon name="bell" /></button>
+      <button
+        className="icon-btn"
+        title="查看通知"
+        aria-label="查看通知"
+        onClick={() => navigate("/settings#set-notify")}
+      >
+        <Icon name="bell" />
+      </button>
       <AvatarMenu />
     </div>
   </header>;

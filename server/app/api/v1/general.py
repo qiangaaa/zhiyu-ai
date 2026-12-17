@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -194,6 +194,77 @@ def create_group(
         raise BizError(409, "分组名称已存在") from exc
     db.refresh(group)
     return ok(ConversationGroupOut.model_validate(group).model_dump(mode="json"))
+
+
+@router.patch("/groups/{group_id}")
+def update_group(
+    group_id: str,
+    payload: ConversationGroupCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """重命名当前用户的分组；同用户重名 409，审计 general.group.update。"""
+    group = _get_owned_group(db, group_id, user)
+    name = payload.name
+    if group.name != name:
+        duplicate = db.execute(
+            select(ConversationGroup.id).where(
+                ConversationGroup.user_id == user.id,
+                ConversationGroup.name == name,
+                ConversationGroup.id != group.id,
+            )
+        ).scalar_one_or_none()
+        if duplicate is not None:
+            raise BizError(409, "分组名称已存在")
+        group.name = name
+        audit_record(
+            db, actor=user, action="general.group.update", target_type="conversation_group",
+            target_id=group.id, detail={"name": name}, ip=_client_ip(request),
+        )
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise BizError(409, "分组名称已存在") from exc
+        db.refresh(group)
+    count = db.execute(
+        select(func.count(Conversation.id)).where(
+            Conversation.group_id == group.id,
+            Conversation.user_id == user.id,
+            Conversation.kind == "general",
+        )
+    ).scalar_one()
+    data = ConversationGroupOut.model_validate(group).model_dump(mode="json")
+    data["session_count"] = int(count or 0)
+    return ok(data)
+
+
+@router.delete("/groups/{group_id}")
+def delete_group(
+    group_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """删除当前用户的分组，并把其中的通用会话移回未分组；写入删除审计。"""
+    group = _get_owned_group(db, group_id, user)
+    moved = db.execute(
+        update(Conversation)
+        .where(
+            Conversation.group_id == group.id,
+            Conversation.user_id == user.id,
+            Conversation.kind == "general",
+        )
+        .values(group_id=None)
+    ).rowcount or 0
+    audit_record(
+        db, actor=user, action="general.group.delete", target_type="conversation_group",
+        target_id=group.id, detail={"moved_sessions": int(moved)}, ip=_client_ip(request),
+    )
+    db.delete(group)
+    db.commit()
+    return ok({"moved_sessions": int(moved)}, "分组已删除，会话已移到未分组")
 
 
 @router.post("/sessions/batch")

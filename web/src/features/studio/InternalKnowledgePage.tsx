@@ -50,7 +50,17 @@ interface CategoryFormState {
 
 type ConfirmState =
   | { kind: "category"; category: GeneralKbCategory }
-  | { kind: "document"; doc: KbDocument };
+  | { kind: "document"; doc: KbDocument }
+  | { kind: "orphans"; items: OrphanKb[] };
+
+/** 删除分类后保留、但已没有分类入口的内部知识库。 */
+interface OrphanKb {
+  id: string;
+  name: string;
+  doc_count: number;
+  size_bytes: number;
+  created_at: string | null;
+}
 
 const EMPTY_FORM: CategoryFormState = { name: "", description: "", rules: "", priority: "0", enabled: true };
 
@@ -143,6 +153,11 @@ export function InternalKnowledgePage() {
     queryKey: ["general-kb-categories"],
     queryFn: generalAdminApi.categories,
   });
+  const orphansQuery = useQuery({
+    queryKey: ["general-kb-orphans"],
+    queryFn: generalAdminApi.orphanKbs,
+  });
+  const orphanKbs = useMemo(() => orphansQuery.data ?? [], [orphansQuery.data]);
   /** 保持空数组引用稳定，避免 useMemo/useEffect 依赖在每次渲染时变化。 */
   const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
 
@@ -351,7 +366,12 @@ export function InternalKnowledgePage() {
     if (!confirm || confirmBusy) return;
     setConfirmBusy(true);
     try {
-      if (confirm.kind === "category") {
+      if (confirm.kind === "orphans") {
+        for (const kb of confirm.items) await generalAdminApi.deleteOrphanKb(kb.id);
+        toast(`已清理 ${confirm.items.length} 个未关联内部知识库`);
+        setConfirm(null);
+        await qc.invalidateQueries({ queryKey: ["general-kb-orphans"] });
+      } else if (confirm.kind === "category") {
         const currentIndex = categories.findIndex((category) => category.id === confirm.category.id);
         const remaining = categories.filter((category) => category.id !== confirm.category.id);
         const next = remaining[Math.min(Math.max(currentIndex, 0), remaining.length - 1)] ?? null;
@@ -361,6 +381,7 @@ export function InternalKnowledgePage() {
         setActiveId(next?.id ?? null);
         setKbName("");
         await qc.invalidateQueries({ queryKey: ["general-kb-categories"] });
+        await qc.invalidateQueries({ queryKey: ["general-kb-orphans"] });
       } else {
         await generalAdminApi.deleteDocument(confirm.doc.id);
         toast(`已删除文档「${confirm.doc.filename}」`);
@@ -369,7 +390,10 @@ export function InternalKnowledgePage() {
         await qc.invalidateQueries({ queryKey: ["general-kb-categories"] });
       }
     } catch (error) {
-      toast(errorText(error, confirm.kind === "category" ? "删除分类失败" : "删除文档失败"));
+      toast(errorText(
+        error,
+        confirm.kind === "category" ? "删除分类失败" : confirm.kind === "document" ? "删除文档失败" : "清理未关联知识库失败",
+      ));
     } finally {
       setConfirmBusy(false);
     }
@@ -555,6 +579,16 @@ export function InternalKnowledgePage() {
             <button type="button" className="ik-head-btn ghost" onClick={() => navigate("/studio/kb")}>
               <Icon name="book" size="sm" />返回知识库
             </button>
+            {orphanKbs.length > 0 ? (
+              <button
+                type="button"
+                className="ik-head-btn ghost"
+                title="删除分类时按设计保留、现已无分类入口的内部知识库"
+                onClick={() => setConfirm({ kind: "orphans", items: orphanKbs })}
+              >
+                <Icon name="trash" size="sm" />清理未关联知识库（{orphanKbs.length}）
+              </button>
+            ) : null}
             <button type="button" className="ik-head-btn primary" onClick={openCreateModal}>
               <Icon name="plus" size="sm" />新建分类
             </button>
@@ -759,6 +793,11 @@ export function InternalKnowledgePage() {
                           onDragOver={handleDragOver}
                           onDragLeave={handleDragLeave}
                           onDrop={handleDrop}
+                          onClick={(event) => {
+                            // 点击空白区/文案也打开文件选择；区域内的“选择文件”按钮自行处理，避免重复弹框。
+                            if ((event.target as HTMLElement).closest("button") || uploading) return;
+                            fileRef.current?.click();
+                          }}
                         >
                           <span className="ik-upload-ico"><Icon name="upload" size="sm" /></span>
                           <div className="ik-upload-copy">
@@ -1065,10 +1104,14 @@ export function InternalKnowledgePage() {
               <span className="ik-modal-ico danger"><Icon name="alert-triangle" size="sm" /></span>
               <div className="ik-modal-copy">
                 <h2 className="ik-modal-title" id="ik-confirm-title">
-                  {confirm.kind === "category" ? "删除分类" : "删除文档"}
+                  {confirm.kind === "category" ? "删除分类" : confirm.kind === "document" ? "删除文档" : "清理未关联知识库"}
                 </h2>
                 <p className="ik-modal-desc">
-                  {confirm.kind === "category" ? "分类删除后，通用对话将不再路由到本分类。" : "删除后原文、切片与向量索引都会移除，且不可恢复。"}
+                  {confirm.kind === "category"
+                    ? "分类删除后，通用对话将不再路由到本分类。"
+                    : confirm.kind === "document"
+                      ? "删除后原文、切片与向量索引都会移除，且不可恢复。"
+                      : "以下内部知识库已没有分类入口；清理会移除文档、切片、向量索引与磁盘文件。"}
                 </p>
               </div>
               <button type="button" className="ik-modal-close" title="关闭" aria-label="关闭" disabled={confirmBusy} onClick={() => setConfirm(null)}>
@@ -1079,15 +1122,24 @@ export function InternalKnowledgePage() {
               <span className="ik-confirm-ico"><Icon name="trash" /></span>
               <div>
                 <p className="ik-confirm-title">
-                  {confirm.kind === "category" ? `确定删除分类「${confirm.category.name}」吗？` : `确定删除《${confirm.doc.filename}》吗？`}
+                  {confirm.kind === "category"
+                    ? `确定删除分类「${confirm.category.name}」吗？`
+                    : confirm.kind === "document"
+                      ? `确定删除《${confirm.doc.filename}》吗？`
+                      : `确定清理 ${confirm.items.length} 个未关联内部知识库吗？`}
                 </p>
                 <p className="ik-confirm-text">
                   {confirm.kind === "category"
                     ? "内部知识库与文档仍会保留，但分类、路由规则与优先级配置将被移除；该分类不再出现在通用对话路由中。"
-                    : "当前分类的内部资料、切片与索引将被清理；其他分类与内部知识库不受影响。"}
+                    : confirm.kind === "document"
+                      ? "当前分类的内部资料、切片与索引将被清理；其他分类与内部知识库不受影响。"
+                      : "这些知识库是删除分类时按设计保留的数据；清理后原文、切片、向量索引与磁盘文件都会移除，且不可恢复。"}
                 </p>
                 {confirm.kind === "category" && confirm.category.kb_id ? (
                   <p className="ik-confirm-warn">该分类已绑定内部知识库；删除分类后知识库与文档仍保留，但本页不再展示。</p>
+                ) : null}
+                {confirm.kind === "orphans" ? (
+                  <p className="ik-confirm-warn">将清理：{confirm.items.map((kb) => kb.name).join("、")}</p>
                 ) : null}
               </div>
             </div>
@@ -1099,7 +1151,13 @@ export function InternalKnowledgePage() {
                 <button type="button" className="ik-btn ghost" disabled={confirmBusy} onClick={() => setConfirm(null)}>取消</button>
                 <button type="button" className="ik-btn danger" disabled={confirmBusy} onClick={() => void handleConfirmDelete()}>
                   {confirmBusy ? <span className="ik-spin" /> : <Icon name="trash" size="sm" />}
-                  {confirmBusy ? "删除中…" : confirm.kind === "category" ? "删除分类" : "删除文档"}
+                  {confirmBusy
+                    ? "删除中…"
+                    : confirm.kind === "category"
+                      ? "删除分类"
+                      : confirm.kind === "document"
+                        ? "删除文档"
+                        : "确认清理"}
                 </button>
               </div>
             </div>

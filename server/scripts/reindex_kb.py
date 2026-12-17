@@ -22,6 +22,7 @@ sys.path.insert(0, str(SERVER_ROOT))
 
 from sqlalchemy import select  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.core.database import get_session_factory  # noqa: E402
 from app.models import Document, KnowledgeBase, TaskRecord  # noqa: E402
 from app.models.base import new_id  # noqa: E402
@@ -45,6 +46,7 @@ async def main() -> int:
         docs = db.execute(
             select(Document).where(Document.kb_id == kb.id).order_by(Document.filename)
         ).scalars().all()
+        total_docs = len(docs)
         if args.limit:
             docs = docs[:args.limit]
     if not docs:
@@ -68,6 +70,16 @@ async def main() -> int:
         print(f"[{index}/{len(docs)}] {mark} {doc.filename}")
         ok += status == "ready"
         failed += status != "ready"
+    # 只有全部文档都按当前嵌入配置重建成功时，才更新知识库的索引模型标记；
+    # 使用 --limit 分批重建时保持旧标记，避免把未重建的文档误认为新索引。
+    if failed == 0 and len(docs) == total_docs:
+        with factory() as db:
+            current_kb = db.get(KnowledgeBase, kb.id)
+            if current_kb is not None:
+                current_kb.embedding_model = settings.embedding_model_name
+                current_kb.embedding_dim = settings.embedding_dim
+                db.commit()
+                print(f"已更新索引模型标记：{settings.embedding_model_name}（{settings.embedding_dim} 维）")
     print(f"完成：成功 {ok}，失败 {failed}")
     return 0 if failed == 0 else 2
 
