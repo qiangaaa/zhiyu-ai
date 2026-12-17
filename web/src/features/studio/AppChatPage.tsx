@@ -465,6 +465,8 @@ export function AppChatPage() {
     visibleSessionIdRef.current = session.id;
     clearSessionCompleted(session.id);
     restoreVisibleStream(session.id);
+    // 打开会话时收起最左侧工作空间侧栏，让当前应用会话铺满可用宽度。
+    window.dispatchEvent(new Event("zhiyu:collapse-workshop-sidebar"));
     setCurrent(session);
     setMessages([]);
     setHistoryOpen(false);
@@ -490,6 +492,8 @@ export function AppChatPage() {
       visibleSessionIdRef.current = session.id;
       clearSessionCompleted(session.id);
       restoreVisibleStream(session.id);
+      // 新建/进入会话同样收拢最左侧栏。
+      window.dispatchEvent(new Event("zhiyu:collapse-workshop-sidebar"));
       setMessages([]);
       setCurrent(session);
       setHistoryOpen(false);

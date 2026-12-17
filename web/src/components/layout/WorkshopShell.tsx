@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
@@ -46,6 +46,21 @@ export function WorkshopShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const section = resolveSection(location.pathname);
+  /** 应用对话页默认收起最左侧工作空间侧栏，仅保留左上角展开按钮。 */
+  const isAppChat = /^\/studio\/app\/[^/]+\/chat\/?$/.test(location.pathname);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(isAppChat);
+
+  // 进入应用对话自动收起；离开该页面恢复展开，避免影响其他个人工坊页面。
+  useEffect(() => {
+    setSidebarCollapsed(isAppChat);
+  }, [isAppChat, location.pathname]);
+
+  // 应用对话中打开/新建会话时，AppChatPage 通知外壳重新收拢最左侧栏。
+  useEffect(() => {
+    const collapse = () => setSidebarCollapsed(true);
+    window.addEventListener("zhiyu:collapse-workshop-sidebar", collapse);
+    return () => window.removeEventListener("zhiyu:collapse-workshop-sidebar", collapse);
+  }, []);
   // 与工作台/知识库页共用 React Query 缓存：应用新增、改名、发布、删除或知识库变化后会同步刷新侧栏。
   const assistantsQuery = useQuery({ queryKey: ["assistants"], queryFn: () => assistantApi.list() });
   const kbsQuery = useQuery({ queryKey: ["kbs"], queryFn: kbApi.list });
@@ -85,7 +100,7 @@ export function WorkshopShell() {
   return (
     <div className="ws-app">
       <WorkspaceTopbar mode="workshop" />
-      <div className="ws-shell">
+      <div className={cn("ws-shell", sidebarCollapsed && "ws-shell-sidebar-collapsed")}>
         <aside className="ws-sidebar">
           <div className="ws-side-inner">
             <div className="ws-side-head">
@@ -133,6 +148,17 @@ export function WorkshopShell() {
           </div>
         </aside>
         <div className={cn("ws-content", (section === "collab" || section === "agent") && "ws-content-legacy")}>
+          {sidebarCollapsed && isAppChat ? (
+            <button
+              type="button"
+              className="ws-sidebar-expand"
+              aria-label="展开工作空间侧栏"
+              title="展开侧栏"
+              onClick={() => setSidebarCollapsed(false)}
+            >
+              <Icon name="chevron-right" />
+            </button>
+          ) : null}
           <Outlet />
         </div>
       </div>
