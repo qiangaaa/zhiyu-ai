@@ -1,46 +1,20 @@
-/* 会话侧栏输出状态：参考图的六边形粒子场适配到 30px 侧栏尺寸。 */
+/* 会话侧栏输出状态：使用录屏转换的透明红白六边形动画，不再绘制黑色底块。 */
 .session-activity {
   width: 30px;
   height: 30px;
   flex: none;
   display: inline-grid;
   place-items: center;
-  border-radius: 9px;
-  background: rgba(4, 8, 20, 0.48);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 12px rgba(5, 10, 24, 0.4);
+  background: transparent;
 }
 
-.session-activity svg {
+.session-activity-image {
   display: block;
-  width: 27px;
-  height: 27px;
-  overflow: visible;
-}
-
-.ssi-orbit {
-  transform-origin: 20px 20px;
-  animation: ssi-orbit 14s linear infinite;
-}
-
-.ssi-particle {
-  fill: #ffffff;
-  opacity: 0.62;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ssi-sparkle 1.7s ease-in-out infinite;
-}
-
-.ssi-pink {
-  fill: #f7abc9;
-}
-
-.ssi-hex {
-  fill: #ffffff;
-  transform-box: fill-box;
-  transform-origin: center;
-  filter: drop-shadow(0 0 2.4px rgba(255, 255, 255, 0.78));
-  animation: ssi-hex-pulse 1.55s ease-in-out infinite;
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  /* 透明 WebP 已去掉黑底；不要使用 mix-blend-mode，避免在选中蓝色条目上出现偏色。 */
+  mix-blend-mode: normal;
 }
 
 .session-unread-badge {
@@ -58,40 +32,4 @@
   font-weight: 800;
   line-height: 1;
   box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.16);
-}
-
-@keyframes ssi-orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes ssi-sparkle {
-  0%,
-  100% {
-    opacity: 0.25;
-    transform: scale(0.8);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.16);
-  }
-}
-
-@keyframes ssi-hex-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.08);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ssi-orbit,
-  .ssi-particle,
-  .ssi-hex {
-    animation: none;
-  }
 }
