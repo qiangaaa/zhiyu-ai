@@ -12,7 +12,7 @@ from app.core.responses import BizError, ok
 from app.models import Assistant, Conversation, Message, MessageReference, User
 from app.models.base import new_id
 from app.schemas.assistant import ChatRequest, MessageOut, SessionCreate, SessionPatch
-from app.services import chat_service, compact_service, conversation_service, sse
+from app.services import attachment_service, chat_service, compact_service, conversation_service, sse
 from app.services.audit_service import record as audit_record
 
 router = APIRouter(tags=["session"])
@@ -118,6 +118,7 @@ def list_messages(
     rows = db.execute(
         stmt.order_by(Message.created_at.desc()).limit(limit)
     ).scalars().all()
+    attachments_by_message = attachment_service.rows_by_messages(db, [m.id for m in rows])
     result = []
     for m in reversed(rows):
         refs = db.execute(
@@ -130,6 +131,10 @@ def list_messages(
                 "page_no": r.page_no, "snippet": r.snippet, "filename": r.filename,
             }
             for r in refs
+        ]
+        data["attachments"] = [
+            attachment_service.serialize(item)
+            for item in attachments_by_message.get(m.id, [])
         ]
         result.append(data)
     return ok(result)
@@ -200,6 +205,9 @@ async def chat(
         raise BizError(404, "应用不存在")
     # S3：前置校验模型可用，让错误以 4xx JSON 返回而不是断流。
     chat_service.ensure_upstream_ready(db, assistant)
+    attachments = attachment_service.load_for_chat(
+        db, user.id, session_id, payload.attachment_ids
+    )
 
     # 首条消息自动生成标题；隔天恢复时补一次压缩。
     if conversation.title == "新会话":
@@ -229,6 +237,7 @@ async def chat(
             async for frame in chat_service.stream_reply(
                 db, user, conversation, assistant, payload.content,
                 enable_thinking=payload.enable_thinking,
+                attachments=attachments,
             ):
                 yield frame
         except BizError as exc:
@@ -275,6 +284,8 @@ async def preview(
 ):
     """编辑器调试预览：SSE 输出，不写库、不产生会话。"""
     assistant = _get_assistant(db, assistant_id, user)
+    if payload.attachment_ids:
+        raise BizError(400, "调试预览暂不支持附件，请在应用对话中上传")
     # S3：draft 也允许预览，但模型必须可用。
     chat_service.ensure_upstream_ready(db, assistant)
 

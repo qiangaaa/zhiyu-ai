@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.responses import BizError
 from app.models import Conversation, ConversationSummary, Message, MessageReference
+from app.services import attachment_service
 from app.schemas.assistant import SessionOut
 
 KIND_GENERAL = "general"
@@ -56,6 +57,8 @@ def delete_session(db: Session, conversation: Conversation) -> None:
         db.query(MessageReference).filter(
             MessageReference.message_id.in_(msg_ids)
         ).delete(synchronize_session=False)
+    # 附件记录随会话清理；共享同一存储文件的续写副本仍在引用时保留磁盘文件。
+    attachment_service.delete_conversation_attachments(db, session_id)
     db.query(Message).filter_by(conversation_id=session_id).delete(synchronize_session=False)
     db.query(ConversationSummary).filter_by(conversation_id=session_id).delete(synchronize_session=False)
     db.delete(conversation)

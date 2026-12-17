@@ -20,12 +20,14 @@ from app.core.model_params import (
     general_chat_params_for_model,
     merge_studio_params,
     supports_thinking,
+    supports_vision,
 )
 from app.core.responses import BizError
 from app.core.secrets import decrypt_secret
 from app.models import (
     Assistant,
     AssistantKbBinding,
+    ChatAttachment,
     Conversation,
     Document,
     Message,
@@ -35,7 +37,7 @@ from app.models import (
     User,
 )
 from app.models.base import new_id
-from app.services import general_knowledge_service, retrieval_service, sse
+from app.services import attachment_service, general_knowledge_service, retrieval_service, sse
 from app.services.compact_service import KEEP_RECENT_TURNS
 
 logger = logging.getLogger("zhiyu.chat")
@@ -157,6 +159,8 @@ def _build_messages(
     user_input: str,
     refs: list[dict],
     max_tokens: int = 2048,
+    attachments: list[ChatAttachment] | None = None,
+    vision_capable: bool = False,
 ) -> list[dict]:
     """拼装上游 messages：系统提示词 + 摘要 + 预算内的最近历史 + 本轮输入。
 
@@ -194,14 +198,25 @@ def _build_messages(
     ).scalars().all())
     # 输入预算：固定部分（system + 摘要 + 本轮输入）先占位，剩余额度的历史从近到远保留。
     # 输出上限越高，历史预算越小，保证「输入 + 输出 + 余量 <= 65k 窗口」。
-    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(user_input)
+    attachment_rows = attachment_service.rows_by_messages(
+        db, [message_id for m in history if (message_id := getattr(m, "id", None))]
+    )
+    # 本轮用户文本包含提取出的附件正文，必须计入固定预算，否则长附件会挤爆上下文。
+    current_text = attachment_service.compose_user_text(
+        user_input, attachments or [], vision_capable=vision_capable
+    )
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
     # P0：DB 查询是 created_at DESC（最新在前），而 fit_history_by_budget 要求
     # 入参为时间正序（它内部 reversed 从最新往回保留、最后 reverse 回正序）。
     # 直接喂 DESC 会被反转两次 → 顺序错乱且预算不足时留最旧丢最新。
-    history_items = [
-        {"role": m.role, "content": m.content, "tokens": estimate_tokens(m.content)}
-        for m in reversed(history)
-    ]
+    history_items: list[dict] = []
+    for message in reversed(history):
+        content = attachment_service.history_text(
+            message.content, attachment_rows.get(getattr(message, "id", None), [])
+        ) if message.role == "user" else message.content
+        history_items.append({
+            "role": message.role, "content": content, "tokens": estimate_tokens(content),
+        })
     kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
     if len(kept) < len(history_items):
         # LT-02：裁剪是静默的，至少留一条可观测日志，便于排查「模型忘了前文」。
@@ -211,7 +226,13 @@ def _build_messages(
         )
     for item in kept:
         messages.append({"role": item["role"], "content": item["content"]})
-    messages.append({"role": "user", "content": user_input})
+    # 文本模型收到原问题 + 附件正文；具备视觉能力的模型额外收到 image_url 图片块。
+    messages.append({
+        "role": "user",
+        "content": attachment_service.compose_user_content(
+            user_input, attachments or [], vision_capable=vision_capable
+        ),
+    })
     return messages
 
 
@@ -259,7 +280,12 @@ async def _forward_stream(
         state.error = "模型服务暂时不可用，请稍后重试"
 
 
-def _persist_user_message(db: Session, conversation: Conversation, content: str) -> None:
+def _persist_user_message(
+    db: Session,
+    conversation: Conversation,
+    content: str,
+    attachments: list[ChatAttachment] | None = None,
+) -> None:
     """先落用户消息：失败或中断时用户仍能看到自己问过什么。
 
     F3-02 重试去重：若会话最后一条消息就是同内容的 user 消息（说明上一轮
@@ -274,14 +300,26 @@ def _persist_user_message(db: Session, conversation: Conversation, content: str)
         .limit(1)
     ).scalar_one_or_none()
     if last is not None and last.role == "user" and last.content == content:
-        # 复用上一条失败的用户消息，仅刷新活跃时间。
-        conversation.last_active_at = now
-        db.commit()
-        return
-    db.add(Message(
-        id=new_id(), conversation_id=conversation.id, role="user", content=content,
-        created_at=now,  # 真实时间，不用 -1s 偏移（C1）
-    ))
+        # 复用上一条失败的用户消息，附件在下方重新绑定到同一条消息。
+        message = last
+    else:
+        message = Message(
+            id=new_id(), conversation_id=conversation.id, role="user", content=content,
+            created_at=now,  # 真实时间，不用 -1s 偏移（C1）
+        )
+        db.add(message)
+        db.flush()
+    if attachments:
+        # 流式响应开始时依赖注入的 Session 可能已结束事务，之前加载的 ORM 对象会脱离会话；
+        # 因此按 ID 在当前事务中重新查询附件，再绑定到刚保存的用户消息。
+        attachment_ids = list(dict.fromkeys(item.id for item in attachments))
+        refreshed = db.execute(
+            select(ChatAttachment).where(ChatAttachment.id.in_(attachment_ids))
+        ).scalars().all()
+        by_id = {row.id: row for row in refreshed}
+        ordered = [by_id[attachment_id] for attachment_id in attachment_ids if attachment_id in by_id]
+        # 首次发送把待发送附件绑定到消息；重试复用的已绑定附件会复制共享存储的绑定记录。
+        attachment_service.bind_to_message(db, ordered, message.id, conversation.id)
     conversation.last_active_at = now
     db.commit()
 
@@ -300,6 +338,7 @@ async def _run_stream(
     route_name: str | None = None,
     public_snippet: bool = True,
     show_reasoning: bool = True,
+    attachments: list[ChatAttachment] | None = None,
 ) -> AsyncIterator[str]:
     """流式对话的共享内核：落用户消息 → 发引用 → 转发 → 落助手消息。
 
@@ -308,7 +347,7 @@ async def _run_stream(
     """
     # 必须在发 reference 之前提交：客户端收到引用即断开时不能丢用户消息。
     if not preview:
-        _persist_user_message(db, conversation, user_content)
+        _persist_user_message(db, conversation, user_content, attachments=attachments)
 
     if route_name:
         # 通用对话的可选事件：前端可用它显示「本次参考了 XX 分类」。
@@ -382,6 +421,7 @@ async def stream_reply(
     content: str,
     preview: bool = False,
     enable_thinking: bool | None = None,
+    attachments: list[ChatAttachment] | None = None,
 ) -> AsyncIterator[str]:
     """逐条产出 SSE 事件字符串；preview 模式不写库。
 
@@ -410,7 +450,11 @@ async def stream_reply(
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
     # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。
-    messages = _build_messages(db, assistant, conversation, content, refs, max_tokens=params.max_tokens)
+    vision_capable = supports_vision(model.params, model.model_name)
+    messages = _build_messages(
+        db, assistant, conversation, content, refs, max_tokens=params.max_tokens,
+        attachments=attachments, vision_capable=vision_capable,
+    )
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,
         thinking_capable=supports_thinking(model.params, model.model_name),
@@ -421,6 +465,7 @@ async def stream_reply(
         base_url=base_url, api_key=api_key, payload=payload,
         refs=refs, params=params, user_content=content, preview=preview,
         show_reasoning=params.enable_thinking,
+        attachments=attachments,
     ):
         yield frame
 
@@ -452,6 +497,8 @@ def ensure_thinking_supported(model: Model, enable_thinking: bool | None) -> Non
 def _build_general_messages(
     db: Session, conversation: Conversation, user_input: str, max_tokens: int = 2048,
     knowledge_system: str | None = None,
+    attachments: list[ChatAttachment] | None = None,
+    vision_capable: bool = False,
 ) -> list[dict]:
     """通用对话上下文：内部知识 system + 摘要 + 预算内历史 + 本轮输入。
 
@@ -473,12 +520,22 @@ def _build_general_messages(
             Message.conversation_id == conversation.id
         ).order_by(Message.created_at.desc()).limit(KEEP_RECENT_TURNS * 2)
     ).scalars().all())
+    attachment_rows = attachment_service.rows_by_messages(
+        db, [message_id for m in history if (message_id := getattr(m, "id", None))]
+    )
     # DB 是 DESC，转时间正序后再进预算函数（同 P0 修法）。
-    history_items = [
-        {"role": m.role, "content": m.content, "tokens": estimate_tokens(m.content)}
-        for m in reversed(history)
-    ]
-    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(user_input)
+    history_items: list[dict] = []
+    for message in reversed(history):
+        content = attachment_service.history_text(
+            message.content, attachment_rows.get(getattr(message, "id", None), [])
+        ) if message.role == "user" else message.content
+        history_items.append({
+            "role": message.role, "content": content, "tokens": estimate_tokens(content),
+        })
+    current_text = attachment_service.compose_user_text(
+        user_input, attachments or [], vision_capable=vision_capable
+    )
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
     kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
     if len(kept) < len(history_items):
         logger.info(
@@ -487,7 +544,12 @@ def _build_general_messages(
         )
     for item in kept:
         messages.append({"role": item["role"], "content": item["content"]})
-    messages.append({"role": "user", "content": user_input})
+    messages.append({
+        "role": "user",
+        "content": attachment_service.compose_user_content(
+            user_input, attachments or [], vision_capable=vision_capable
+        ),
+    })
     return messages
 
 
@@ -497,6 +559,7 @@ async def stream_reply_general(
     model: Model,
     content: str,
     enable_thinking: bool = False,
+    attachments: list[ChatAttachment] | None = None,
 ) -> AsyncIterator[str]:
     """通用对话：规则/向量路由到管理员维护的单位知识，参数固定。
 
@@ -537,10 +600,12 @@ async def stream_reply_general(
         now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
         knowledge_system = general_knowledge_service.build_system_prompt(hits, now)
 
+    vision_capable = supports_vision(model.params, model.model_name)
     # 先拿参数再拼上下文：max_tokens 决定输入侧历史预算（小项 3）。
     messages = _build_general_messages(
         db, conversation, content, max_tokens=params.max_tokens,
-        knowledge_system=knowledge_system,
+        knowledge_system=knowledge_system, attachments=attachments,
+        vision_capable=vision_capable,
     )
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,
@@ -558,6 +623,7 @@ async def stream_reply_general(
         route_name=route_result.category.name if route_result.category else None,
         public_snippet=False,  # 用户看不到内部资料原文
         show_reasoning=enable_thinking,
+        attachments=attachments,
     ):
         yield frame
 

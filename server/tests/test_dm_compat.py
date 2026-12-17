@@ -28,7 +28,8 @@ EXPECTED_TABLES = {
     "conversation_groups",
     "messages",
     "conversation_summaries",
-    "message_references",
+  "message_references",
+  "chat_attachments",
 }
 
 

@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AuthPayload, ChatAttachment, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -167,6 +167,43 @@ export async function requestStream(path: string, body: unknown, signal?: AbortS
   return response;
 }
 
+/** 受保护二进制下载：附件图片/文件不能用裸 URL（img src 不带 Bearer），这里用内存 Blob 交由组件预览。 */
+async function requestBlob(path: string, retry = true): Promise<Blob> {
+  const send = () => fetch(`${API_PREFIX}${path}`, {
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    credentials: "include",
+  });
+  let response = await send();
+  if (response.status === 401 && retry) {
+    await refreshRequest();
+    response = await send();
+  }
+  if (response.status === 401) expireSession();
+  if (!response.ok) {
+    let message = "附件读取失败，请稍后重试";
+    try {
+      const body = await response.json() as { message?: string };
+      if (body.message) message = body.message;
+    } catch { /* 非 JSON 错误保留默认提示 */ }
+    throw new ApiError(response.status, message);
+  }
+  return response.blob();
+}
+
+export const attachmentApi = {
+  /** 上传单个对话附件；服务端会完成类型校验、提取文本和归属绑定。 */
+  upload: (file: File) => {
+    assertUploadSize([file]);
+    const form = new FormData();
+    form.append("file", file);
+    return request<ChatAttachment>("/attachments", { method: "POST", body: form });
+  },
+  /** 删除尚未发送的附件。 */
+  remove: (id: string) => request<null>(`/attachments/${id}`, { method: "DELETE" }),
+  /** 获取受保护附件二进制，调用方负责把 Blob 转成和回收 object URL。 */
+  content: (id: string) => requestBlob(`/attachments/${id}/content`),
+};
+
 export interface RegisterPayload {
   username: string;
   display_name: string;
@@ -279,7 +316,7 @@ export const generalApi = {
     request<{ updated?: number; deleted?: number }>("/general/sessions/batch", { method: "POST", body: JSON.stringify(body) }),
   fork: (sessionId: string) =>
     request<ChatSession>(`/general/sessions/${sessionId}/fork`, { method: "POST" }),
-  chat: (sessionId: string, body: { content: string; model_id: string; enable_thinking: boolean }, signal?: AbortSignal) =>
+  chat: (sessionId: string, body: { content: string; model_id: string; enable_thinking: boolean; attachment_ids?: string[] }, signal?: AbortSignal) =>
     requestStream(`/general/sessions/${sessionId}/chat`, body, signal),
 };
 
@@ -421,6 +458,6 @@ export const sessionApi = {
   patch: (sessionId: string, title: string) =>
     request<ChatSession>(`/sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   remove: (sessionId: string) => request<null>(`/sessions/${sessionId}`, { method: "DELETE" }),
-  chat: (sessionId: string, body: { content: string; enable_thinking?: boolean }, signal?: AbortSignal) =>
+  chat: (sessionId: string, body: { content: string; enable_thinking?: boolean; attachment_ids?: string[] }, signal?: AbortSignal) =>
     requestStream(`/sessions/${sessionId}/chat`, body, signal),
 };

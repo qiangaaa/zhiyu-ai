@@ -137,3 +137,32 @@ class MessageReference(IdMixin, Base):
     # S2：命中得分快照，便于回溯「当时为什么选了这条」。
     score: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+
+
+class ChatAttachment(IdMixin, Base):
+    """对话附件：上传时先成为待发送记录，用户消息落库后绑定到 message_id。
+
+    kind 为 image/file；extracted_text 仅供服务端构造模型上下文，不进入公开响应。
+    storage_path 是相对 uploads 根目录的键，不能暴露给前端。
+    """
+
+    __tablename__ = "chat_attachments"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    message_id: Mapped[str | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    mime_type: Mapped[str] = mapped_column(
+        String(128), default="application/octet-stream", server_default="application/octet-stream"
+    )
+    kind: Mapped[str] = mapped_column(String(16), default="file", server_default="file")
+    size: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # 同一消息内附件的展示与模型上下文顺序（按用户上传顺序）。
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    storage_path: Mapped[str] = mapped_column(String(500))
+    extracted_text: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())

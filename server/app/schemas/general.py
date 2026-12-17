@@ -14,6 +14,8 @@ class GeneralChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=8000)
+    # 本轮用户消息的附件 ID；发送前校验归属，消息落库时绑定。
+    attachment_ids: list[str] = Field(default_factory=list, max_length=5)
     model_id: str = Field(min_length=1, max_length=64)
     enable_thinking: bool = False
 

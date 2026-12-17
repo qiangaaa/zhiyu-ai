@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.model_params import ModelParams
+from app.schemas.attachment import ChatAttachmentOut
 
 # C3：编辑器只支持这三个白名单变量，避免死字段误导用户。
 ALLOWED_VARIABLES = {"{用户输入}", "{知识库检索结果}", "{当前时间}"}
@@ -214,11 +215,14 @@ class MessageOut(BaseModel):
     params_snapshot: dict | None
     created_at: datetime
     references: list[dict] = Field(default_factory=list)
+    attachments: list[ChatAttachmentOut] = Field(default_factory=list)
 
 
 class ChatRequest(BaseModel):
     """对话/预览请求：content 为必填；enable_thinking 可选覆盖应用配置的深度思考开关。"""
 
     content: str = Field(min_length=1, max_length=8000)
+    # 附件 ID 来自 POST /attachments；发送前校验归属，消息落库时绑定。
+    attachment_ids: list[str] = Field(default_factory=list, max_length=5)
     # None 表示沿用应用配置/模型默认；true/false 表示用户本次对话显式开关（仅工作室对话与预览使用）。
     enable_thinking: bool | None = None

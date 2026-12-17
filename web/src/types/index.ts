@@ -103,6 +103,17 @@ export interface MessageReferenceItem {
   filename: string;
 }
 
+/** 对话附件元数据；文件/图片二进制通过受保护的 /attachments/{id}/content 获取。 */
+export interface ChatAttachment {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size: number;
+  kind: "image" | "file";
+  /** 文本类附件是否已成功提取可读正文；图片通常为 false。 */
+  text_ready: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: string;
@@ -113,6 +124,7 @@ export interface ChatMessage {
   params_snapshot: Record<string, unknown> | null;
   created_at: string;
   references: MessageReferenceItem[];
+  attachments?: ChatAttachment[];
 }
 
 export interface GeneralKbCategory {
@@ -186,6 +198,8 @@ export interface AiModel {
   params: Record<string, unknown>;
   /** P3：是否支持深度思考（来自 params.supports_thinking）。 */
   supports_thinking?: boolean;
+  /** 是否支持视觉图片输入；用于附件图片的模型能力提示。 */
+  supports_vision?: boolean;
 }
 
 export interface TrendPoint {

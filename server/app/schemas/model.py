@@ -50,6 +50,8 @@ class ModelOut(BaseModel):
     params: dict
     # P3：由 params.supports_thinking 派生，供通用对话渲染深度思考开关。
     supports_thinking: bool = False
+    # 是否支持视觉图片输入；前端用于提示当前模型能否直接读取图片。
+    supports_vision: bool = False
 
 
 class ModelCreate(BaseModel):

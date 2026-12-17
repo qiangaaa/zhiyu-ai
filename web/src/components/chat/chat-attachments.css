@@ -1,0 +1,158 @@
+/* 对话附件：输入区草稿、上传按钮、已发送消息内图片与文件卡片。 */
+.chat-attach-file-input { display: none; }
+
+.chat-attach-upload-btn {
+  height: 30px;
+  padding: 0 9px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 9px;
+  border: 1px solid #d7dce8;
+  background: #fff;
+  color: #4f5c73;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.chat-attach-upload-btn:hover:not(:disabled) {
+  background: #f6f8fc;
+  border-color: #c3cde2;
+  color: #34425f;
+}
+.chat-attach-upload-btn:disabled { opacity: 0.58; cursor: not-allowed; }
+.chat-attach-paperclip { width: 14px; height: 14px; flex: none; color: #66738a; }
+
+.ac-composer .chat-attach-upload-btn { height: 28px; padding: 0 8px; border-radius: 8px; font-size: 10px; }
+
+.chat-attach-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 1px 8px;
+  max-height: 128px;
+  overflow-y: auto;
+}
+
+.chat-attach-model-hint {
+  margin: 0 1px 7px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid #f3e0b9;
+  background: #fff8e8;
+  color: #8c671f;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.chat-attach-chip {
+  min-width: 0;
+  max-width: 270px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  border: 1px solid #dbe4f6;
+  background: #f7f9fe;
+  color: #33415f;
+  text-align: left;
+}
+.chat-attach-chip-image { padding: 5px 6px; }
+.chat-attach-chip-sent { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.chat-attach-chip-sent:hover { background: #fff; border-color: #bdcef4; }
+.chat-attach-file-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #eaf0ff;
+  color: #5571df;
+}
+.chat-attach-file-icon .icon { width: 16px; height: 16px; }
+.chat-attach-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-attach-name { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; font-weight: 600; color: #34415d; }
+.chat-attach-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; color: #8b97aa; }
+.chat-attach-remove {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: #7f8ca2;
+  background: transparent;
+}
+.chat-attach-remove:hover:not(:disabled) { background: #e8eefb; color: #3b4c6c; }
+.chat-attach-remove:disabled { opacity: 0.45; }
+.chat-attach-remove .icon { width: 12px; height: 12px; }
+
+.chat-attach-uploading { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: #7f8ca2; }
+.chat-attach-spinner {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  display: inline-block;
+  border-radius: 50%;
+  border: 1.5px solid #c9d5ee;
+  border-top-color: #4c6cf0;
+  animation: chat-attach-spin 0.8s linear infinite;
+}
+@keyframes chat-attach-spin { to { transform: rotate(360deg); } }
+
+.chat-attach-image-button {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid #d7e1f2;
+  background: #edf3ff;
+  cursor: zoom-in;
+}
+.chat-attach-image-button img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-attach-image-placeholder,
+.chat-attach-image-failed {
+  display: grid;
+  place-items: center;
+  color: #8b97aa;
+  font-size: 8px;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.chat-attach-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 7px;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+.chat-attach-sent-image { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; max-width: 110px; }
+.chat-attach-sent-thumb { width: 72px; height: 72px; border-radius: 10px; }
+.chat-attach-image-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; color: #7f8ca2; }
+.chat-attach-message .chat-attach-chip { background: rgba(255, 255, 255, 0.72); }
+.chat-attach-message .chat-attach-meta { font-size: 8.5px; }
+
+/* 在移动端/窄面板下，附件卡片尽量不挤压输入框与工具按钮。 */
+@media (max-width: 640px) {
+  .chat-attach-chip { max-width: 220px; }
+  .chat-attach-name { max-width: 140px; }
+  .chat-attach-upload-btn span { display: none; }
+  .chat-attach-upload-btn { width: 30px; padding: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-attach-spinner { animation: none; }
+}

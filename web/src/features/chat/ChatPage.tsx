@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type UIEvent as ReactUIEvent,
@@ -11,6 +12,8 @@ import {
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
+import { useChatAttachmentDraft } from "@/components/chat/useChatAttachmentDraft";
 import { ChatSkyBackdrop } from "@/components/layout/ChatSkyBackdrop";
 import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
 import { SidebarNotice } from "@/components/layout/SidebarNotice";
@@ -25,6 +28,7 @@ import { generalApi, modelApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type {
   AiModel,
+  ChatAttachment,
   ChatMessage,
   ChatSession,
   ConversationGroup,
@@ -323,6 +327,13 @@ function ConfirmDialog({
 export function ChatPage() {
   const toast = useToast();
   const { start, abort, streaming } = useSSE();
+  const {
+    items: attachments,
+    uploading: attachmentsUploading,
+    addFiles: addAttachmentFiles,
+    remove: removeAttachment,
+    clear: clearAttachments,
+  } = useChatAttachmentDraft();
 
   // ── 会话与消息 ───────────────────────────────────────────────
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -387,6 +398,8 @@ export function ChatPage() {
   const routeRef = useRef<string | null>(null);
   /** 按会话保存失败状态，切换出去后返回时仍能看到失败与重试入口。 */
   const failedRef = useRef<Record<string, string>>({});
+  /** 按会话保存失败时已上传的附件，重试时随同一问题再次提交。 */
+  const failedAttachmentsRef = useRef<Record<string, ChatAttachment[]>>({});
   /** 当前后台流所属会话；切换会话时不清空，流结束后清理。 */
   const activeStreamSessionRef = useRef<string | null>(null);
   /** 当前正在查看的会话；用于判断流式回调是否应更新界面。 */
@@ -424,6 +437,11 @@ export function ChatPage() {
     : !activeModel.supports_thinking
       ? "当前模型不支持深度思考"
       : "";
+  /** 图片附件仅能被视觉模型直接读取；否则明确提示用户，避免误以为模型已经看见。 */
+  const imageAttachmentHint = attachments.some((item) => item.kind === "image")
+    && activeModel && !activeModel.supports_vision
+    ? "当前模型不支持直接查看图片，图片会保存到消息中，但模型无法读取图片内容。"
+    : "";
 
   /** 把当前会话 ID 写入/移出地址栏 ?session=，刷新后仍能恢复当前对话。 */
   const syncSessionParam = useCallback((sessionId: string | null) => {
@@ -455,6 +473,7 @@ export function ChatPage() {
     refsRef.current = [];
     routeRef.current = null;
     failedRef.current = {};
+    failedAttachmentsRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
@@ -1235,6 +1254,14 @@ export function ChatPage() {
     }
   };
 
+  /** 输入框粘贴图片/文件时转为附件上传，不把二进制当作文本插入。 */
+  const handleComposerPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addAttachmentFiles(files);
+  };
+
   /** 停止当前生成：先让旧 SSE 回调失效，再 abort；已生成的片段保留在界面上。 */
   const handleStop = () => {
     streamSeqRef.current += 1;
@@ -1246,10 +1273,18 @@ export function ChatPage() {
    * 发送消息：为空/生成中直接忽略；首次发送自动建会话；随后走 SSE 流式回答。
    * 关键边界：建会话失败时归还输入内容；已开始的流在切换会话后继续写入后台 ref。
    */
-  const send = async (raw?: string): Promise<void> => {
-    const content = (raw ?? draft).trim();
+  const send = async (raw?: string, retryAttachments?: ChatAttachment[]): Promise<void> => {
+    const usingRetryAttachments = retryAttachments !== undefined;
+    const pendingAttachments = retryAttachments ?? attachments;
+    const trimmed = (raw ?? draft).trim();
+    // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
+    const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
     // 历史消息尚在加载时不允许发送，避免新消息被稍后返回的历史消息覆盖。
     if (!content || sendingRef.current || loadingMessages) return;
+    if (attachmentsUploading) {
+      toast("附件正在上传，请稍候");
+      return;
+    }
     if (streaming) {
       if (activeStreamSessionRef.current && activeStreamSessionRef.current !== current?.id) {
         toast("另一会话正在生成回复，请稍候或先停止");
@@ -1308,6 +1343,7 @@ export function ChatPage() {
       visibleSessionIdRef.current = sessionId;
       clearSessionCompleted(sessionId);
       delete failedRef.current[sessionId];
+      delete failedAttachmentsRef.current[sessionId];
       setFailed(null);
 
       setMessages((prev) => [
@@ -1322,13 +1358,18 @@ export function ChatPage() {
           params_snapshot: null,
           created_at: new Date().toISOString(),
           references: [],
+          attachments: pendingAttachments,
         },
       ]);
+      if (!usingRetryAttachments) clearAttachments();
 
       await start(
         (signal) => generalApi.chat(
           sessionId,
-          { content, model_id: modelId, enable_thinking: thinking },
+          {
+            content, model_id: modelId, enable_thinking: thinking,
+            attachment_ids: pendingAttachments.map((item) => item.id),
+          },
           signal,
         ),
         {
@@ -1360,6 +1401,7 @@ export function ChatPage() {
             if (event.type === "error") {
               toast(event.data.message);
               failedRef.current[sessionId] = content;
+              failedAttachmentsRef.current[sessionId] = pendingAttachments;
               if (visible()) setFailed(content);
               return;
             }
@@ -1398,6 +1440,7 @@ export function ChatPage() {
               refsRef.current = [];
               routeRef.current = null;
               delete failedRef.current[sessionId];
+              delete failedAttachmentsRef.current[sessionId];
               if (visible()) {
                 setStreamText("");
                 setStreamReasoning("");
@@ -1413,6 +1456,7 @@ export function ChatPage() {
             if (streamSeqRef.current !== seq) return;
             toast(message);
             failedRef.current[sessionId] = content;
+            failedAttachmentsRef.current[sessionId] = pendingAttachments;
             if (visibleSessionIdRef.current === sessionId) setFailed(content);
           },
         },
@@ -1429,7 +1473,9 @@ export function ChatPage() {
   const retry = () => {
     if (!failed) return;
     setMessages((prev) => prev.filter((message) => !(message.id.startsWith("temp-") && message.content === failed)));
-    void send(failed);
+    const sessionId = visibleSessionIdRef.current;
+    const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
+    void send(failed, retryAttachments);
   };
 
   return (
@@ -1775,7 +1821,10 @@ export function ChatPage() {
                         if (message.role === "user") {
                           return (
                             <div className="gc-msg gc-msg-user" key={message.id}>
-                              <div className="gc-user-bubble">{message.content}</div>
+                              <div className="gc-user-bubble">
+                                <MessageAttachments attachments={message.attachments} />
+                                {message.content}
+                              </div>
                             </div>
                           );
                         }
@@ -1876,22 +1925,36 @@ export function ChatPage() {
               <div className="gc-empty">
                 <span className="gc-empty-mark"><Icon name="logo" logo /></span>
                 <h2>有什么可以帮你？</h2>
-                <p>直接输入问题，或粘贴一段内容开始。</p>
+                <p>直接输入问题，或粘贴内容、上传文件与图片开始。</p>
               </div>
             )}
 
             <div className="gc-composer-zone">
               <div className="gc-composer">
+                <ChatAttachmentDraftList
+                  items={attachments}
+                  uploading={attachmentsUploading}
+                  onRemove={removeAttachment}
+                />
+                {imageAttachmentHint ? (
+                  <div className="chat-attach-model-hint" role="note">{imageAttachmentHint}</div>
+                ) : null}
                 <textarea
                   ref={textareaRef}
                   value={draft}
                   rows={2}
-                  placeholder="给翊鸣发送消息，Shift + Enter 换行"
+                  placeholder="给翊鸣发送消息，可上传文件或图片；Shift + Enter 换行"
                   aria-label="输入消息"
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={handleComposerKeyDown}
+                  onPaste={handleComposerPaste}
                 />
                 <div className="gc-composer-tools gc-tools">
+                  <ChatAttachmentUploadButton
+                    uploading={attachmentsUploading}
+                    disabled={loadingMessages}
+                    onFiles={addAttachmentFiles}
+                  />
                   <Select
                     className="gc-model-select"
                     value={modelId}
@@ -1945,7 +2008,7 @@ export function ChatPage() {
                       className="gc-send-btn"
                       aria-label="发送"
                       title="发送"
-                      disabled={!draft.trim() || loadingMessages}
+                      disabled={(!draft.trim() && attachments.length === 0) || loadingMessages || attachmentsUploading}
                       onClick={() => void send()}
                     >
                       <Icon name="arrow-up" />

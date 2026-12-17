@@ -21,7 +21,7 @@ from app.core.cache import get_redis
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.responses import BizError, ok
-from app.models import Conversation, ConversationGroup, Message, MessageReference, User
+from app.models import ChatAttachment, Conversation, ConversationGroup, Message, MessageReference, User
 from app.models.base import new_id
 from app.schemas.assistant import (
     ConversationGroupCreate,
@@ -32,7 +32,7 @@ from app.schemas.assistant import (
     SessionPatch,
 )
 from app.schemas.general import GeneralChatRequest
-from app.services import chat_service, compact_service, conversation_service, sse
+from app.services import attachment_service, chat_service, compact_service, conversation_service, sse
 from app.services.audit_service import record as audit_record
 
 router = APIRouter(prefix="/general", tags=["general"])
@@ -361,6 +361,7 @@ def list_messages(
         .order_by(Message.created_at.desc())
         .limit(limit)
     ).scalars().all()
+    attachments_by_message = attachment_service.rows_by_messages(db, [m.id for m in rows])
     result = []
     for message in reversed(rows):
         data = MessageOut.model_validate(message).model_dump(mode="json")
@@ -380,6 +381,10 @@ def list_messages(
                 "snippet": "", "filename": r.filename,
             }
             for i, r in enumerate(refs, start=1)
+        ]
+        data["attachments"] = [
+            attachment_service.serialize(item)
+            for item in attachments_by_message.get(message.id, [])
         ]
         result.append(data)
     return ok(result)
@@ -529,6 +534,7 @@ def fork_session(
     # 复制时间戳按原顺序重排为互不相同的秒级时间：避免同一秒内排序不稳定
     # （达梦/秒级精度下按 ID 排序会打乱消息与引用顺序），且均不晚于当前时间。
     cursor = now - timedelta(seconds=len(messages) + len(refs) + 1)
+    attachments_by_message = attachment_service.rows_by_messages(db, [m.id for m in messages])
     for message in messages:
         cursor += timedelta(seconds=1)
         copied_message = Message(
@@ -545,6 +551,16 @@ def fork_session(
             created_at=cursor,
         )
         db.add(copied_message)
+        # 续写复制附件元数据行并共享同一存储文件；未关联旧消息或旧会话时保留独立行。
+        for source_attachment in attachments_by_message.get(message.id, []):
+            db.add(ChatAttachment(
+                id=new_id(), user_id=user.id, conversation_id=new_conversation.id,
+                message_id=copied_message.id, filename=source_attachment.filename,
+                mime_type=source_attachment.mime_type, kind=source_attachment.kind,
+                size=source_attachment.size, sort_order=source_attachment.sort_order,
+                storage_path=source_attachment.storage_path,
+                extracted_text=source_attachment.extracted_text,
+            ))
         for ref in refs_by_message.get(message.id, []):
             cursor += timedelta(seconds=1)
             db.add(MessageReference(
@@ -582,6 +598,9 @@ async def chat(
     conversation = _get_general_session(db, session_id, user)
     model = chat_service.resolve_general_model(db, payload.model_id)
     chat_service.ensure_thinking_supported(model, payload.enable_thinking)
+    attachments = attachment_service.load_for_chat(
+        db, user.id, session_id, payload.attachment_ids
+    )
 
     if conversation.title == "新对话":
         conversation.title = payload.content.strip()[:30]
@@ -605,7 +624,8 @@ async def chat(
                     logger.warning("空闲补压缩跳过：%s", type(exc).__name__)
         try:
             async for frame in chat_service.stream_reply_general(
-                db, conversation, model, payload.content, payload.enable_thinking
+                db, conversation, model, payload.content, payload.enable_thinking,
+                attachments=attachments,
             ):
                 yield frame
         except BizError as exc:

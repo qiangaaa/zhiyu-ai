@@ -1,5 +1,6 @@
 import {
   type ChangeEvent,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   useCallback,
@@ -10,6 +11,8 @@ import {
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
+import { useChatAttachmentDraft } from "@/components/chat/useChatAttachmentDraft";
 import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -19,6 +22,7 @@ import { cn } from "@/lib/utils";
 import type {
   AiModel,
   Assistant,
+  ChatAttachment,
   ChatMessage,
   ChatSession,
   KnowledgeBase,
@@ -177,6 +181,13 @@ export function AppChatPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { start, abort, streaming } = useSSE();
+  const {
+    items: attachments,
+    uploading: attachmentsUploading,
+    addFiles: addAttachmentFiles,
+    remove: removeAttachment,
+    clear: clearAttachments,
+  } = useChatAttachmentDraft();
 
   const threadRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -193,6 +204,8 @@ export function AppChatPage() {
   const visibleSessionIdRef = useRef<string | null>(null);
   /** 按会话保存失败状态，切回后台流所属会话时恢复重试入口。 */
   const failedRef = useRef<Record<string, string>>({});
+  /** 按会话保存失败时的附件，重试同一问题时继续使用这些附件。 */
+  const failedAttachmentsRef = useRef<Record<string, ChatAttachment[]>>({});
   // 消息请求序号；快速切换会话时只接受最后一次响应。
   const messagesReqRef = useRef(0);
   // 初始加载序号；路由切换或重复加载时丢弃过期响应。
@@ -252,7 +265,7 @@ export function AppChatPage() {
       ? "应用信息不可用"
       : "正在加载应用…"
     : `${modelName} · ${kbList.length > 0 ? kbSummary : "未绑定知识库"}`;
-  let composerPlaceholder = "给应用发送消息…";
+  let composerPlaceholder = "给应用发送消息，可上传文件或图片…";
   let composerHint = "由应用配置驱动 · 模型与知识库由应用决定";
   if (loadError) {
     composerPlaceholder = "应用信息加载失败，暂时无法发送消息";
@@ -282,6 +295,11 @@ export function AppChatPage() {
           ? "当前模型不支持深度思考"
           : "";
   const composerStatusHint = loadError || isDraft || !assistant ? composerHint : (thinkingHint || composerHint);
+  /** 图片附件只能由支持视觉的模型读取；当前模型不支持时给予明确提示。 */
+  const imageAttachmentHint = attachments.some((item) => item.kind === "image")
+    && activeModel && !activeModel.supports_vision
+    ? "当前模型不支持直接查看图片，图片会保存到消息中，但模型无法读取图片内容。"
+    : "";
   const activeSessionId = current?.id ?? null;
   // 切换会话时后台流归属不变；只有当前可见会话恰好是流所属会话才展示流式内容。
   const viewStreaming = streaming && streamSessionRef.current === activeSessionId;
@@ -311,6 +329,7 @@ export function AppChatPage() {
     reasoningRef.current = "";
     refsRef.current = [];
     failedRef.current = {};
+    failedAttachmentsRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
@@ -402,6 +421,7 @@ export function AppChatPage() {
     setCurrent(null);
     setMessages([]);
     setDraft("");
+    clearAttachments();
     setSearch("");
     setMenu(null);
     setRenameTarget(null);
@@ -457,7 +477,7 @@ export function AppChatPage() {
     } finally {
       if (token === loadTokenRef.current) setLoading(false);
     }
-  }, [appId, resetStream, toast]);
+  }, [appId, clearAttachments, resetStream, toast]);
 
   /** 打开历史会话：保留后台流，只切换可见流式状态并加载该会话消息。 */
   const openSession = async (session: ChatSession) => {
@@ -517,10 +537,18 @@ export function AppChatPage() {
   };
 
   /** 发送消息：无会话时先建会话再发送（B1）；流式累积引用/增量，失败保留问题供重试（C4）。 */
-  const send = async (raw?: string) => {
-    const content = (raw ?? draft).trim();
+  const send = async (raw?: string, retryAttachments?: ChatAttachment[]) => {
+    const usingRetryAttachments = retryAttachments !== undefined;
+    const pendingAttachments = retryAttachments ?? attachments;
+    const trimmed = (raw ?? draft).trim();
+    // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
+    const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
     // 消息加载中或正在创建会话时先不发送，避免与服务端回读/新建结果互相覆盖。
     if (!content || loadingMessages || creatingRef.current) return;
+    if (attachmentsUploading) {
+      toast("附件正在上传，请稍候");
+      return;
+    }
     if (streaming) {
       if (streamSessionRef.current && streamSessionRef.current !== current?.id) {
         toast("另一会话正在生成回复，请稍候或先停止");
@@ -543,6 +571,7 @@ export function AppChatPage() {
     visibleSessionIdRef.current = sessionId;
     clearSessionCompleted(sessionId);
     delete failedRef.current[sessionId];
+    delete failedAttachmentsRef.current[sessionId];
     setDraft("");
     setFailed(null);
     textRef.current = "";
@@ -562,11 +591,16 @@ export function AppChatPage() {
       params_snapshot: null,
       created_at: new Date().toISOString(),
       references: [],
+      attachments: pendingAttachments,
     };
     // 新建会话时消息区已被清空，直接放入本条用户消息；否则追加到当前消息末尾。
     setMessages((prev) => (createdNew ? [userMessage] : [...prev, userMessage]));
+    if (!usingRetryAttachments) clearAttachments();
     await start(
-      (signal) => sessionApi.chat(sessionId, { content, enable_thinking: thinking }, signal),
+      (signal) => sessionApi.chat(sessionId, {
+        content, enable_thinking: thinking,
+        attachment_ids: pendingAttachments.map((item) => item.id),
+      }, signal),
       {
         onEvent: async (event: SseEvent) => {
           // 停止或删除会话时丢弃旧流事件；正常切换会话时保留后台流。
@@ -584,6 +618,7 @@ export function AppChatPage() {
           } else if (event.type === "error") {
             toast(event.data.message);
             failedRef.current[sessionId] = content;
+            failedAttachmentsRef.current[sessionId] = pendingAttachments;
             // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
             textRef.current = "";
             reasoningRef.current = "";
@@ -622,6 +657,7 @@ export function AppChatPage() {
               reasoningRef.current = "";
               refsRef.current = [];
               delete failedRef.current[sessionId];
+              delete failedAttachmentsRef.current[sessionId];
               if (visible()) {
                 setFailed(null);
                 setStreamText("");
@@ -637,6 +673,7 @@ export function AppChatPage() {
           if (streamSessionRef.current !== sessionId) return;
           toast(message);
           failedRef.current[sessionId] = content;
+          failedAttachmentsRef.current[sessionId] = pendingAttachments;
           textRef.current = "";
           reasoningRef.current = "";
           refsRef.current = [];
@@ -656,7 +693,9 @@ export function AppChatPage() {
   const retry = () => {
     if (!failed || streaming) return;
     setMessages((prev) => prev.filter((m) => !(m.id.startsWith("temp-") && m.content === failed)));
-    void send(failed);
+    const sessionId = visibleSessionIdRef.current;
+    const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
+    void send(failed, retryAttachments);
   };
 
   /** 停止当前生成：先让旧流回调失效再 abort；已生成的片段保留在界面上，直到下一次发送或切换会话。 */
@@ -837,6 +876,14 @@ export function AppChatPage() {
       event.preventDefault();
       void send();
     }
+  };
+
+  /** 输入框粘贴图片/文件时转为附件上传，避免二进制内容被当作纯文本。 */
+  const handleComposerPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addAttachmentFiles(files);
   };
 
   /** 用户滚动消息区时更新“是否贴底”：距底 80px 内视为贴底，上翻查看历史时不再自动拉回（B3）。 */
@@ -1143,7 +1190,10 @@ export function AppChatPage() {
                 m.role === "user" ? (
                   <div className="ac-msg ac-msg-user" key={m.id}>
                     <div className="ac-user-col">
-                      <div className="ac-user-bubble">{m.content}</div>
+                      <div className="ac-user-bubble">
+                        <MessageAttachments attachments={m.attachments} />
+                        {m.content}
+                      </div>
                       {m.is_compacted ? <span className="ac-compacted">已压缩</span> : null}
                     </div>
                   </div>
@@ -1200,11 +1250,21 @@ export function AppChatPage() {
 
         <div className="ac-composer-wrap">
           <div className={cn("ac-composer", !isPublished && "ac-composer-disabled")}>
+            <ChatAttachmentDraftList
+              items={attachments}
+              uploading={attachmentsUploading}
+              onRemove={removeAttachment}
+              disabled={!isPublished}
+            />
+            {imageAttachmentHint ? (
+              <div className="chat-attach-model-hint" role="note">{imageAttachmentHint}</div>
+            ) : null}
             <textarea
               className="ac-input"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
+              onPaste={handleComposerPaste}
               placeholder={composerPlaceholder}
               disabled={!isPublished}
               rows={2}
@@ -1212,6 +1272,11 @@ export function AppChatPage() {
             />
             <div className="ac-composer-tools">
               <div className="ac-composer-left">
+                <ChatAttachmentUploadButton
+                  uploading={attachmentsUploading}
+                  disabled={!isPublished || loadingMessages}
+                  onFiles={addAttachmentFiles}
+                />
                 <button
                   type="button"
                   className={cn("ac-tool-pill", thinking && "on")}
@@ -1242,7 +1307,7 @@ export function AppChatPage() {
                   type="button"
                   className="ac-send"
                   onClick={() => void send()}
-                  disabled={!isPublished || !draft.trim() || loadingMessages}
+                  disabled={!isPublished || (!draft.trim() && attachments.length === 0) || loadingMessages || attachmentsUploading}
                   aria-label="发送消息"
                   title="发送（Enter）"
                 >
