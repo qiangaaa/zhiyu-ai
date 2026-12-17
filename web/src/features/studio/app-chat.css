@@ -341,6 +341,17 @@
   color: rgba(255, 255, 255, 0.4);
 }
 
+.ac-h-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 2px;
+}
+
+.ac-item.has-status .ac-item-meta {
+  display: none;
+}
+
 /* ⋯ 菜单按钮：悬浮/键盘聚焦/当前会话/菜单展开时可见；触屏设备常显。 */
 .ac-item-more {
   flex: none;

@@ -463,6 +463,17 @@
   position: relative;
 }
 
+.gc-h-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 3px;
+}
+
+.gc-h-item.has-status .gc-h-time {
+  display: none;
+}
+
 .gc-h-time {
   position: absolute;
   right: 2px;

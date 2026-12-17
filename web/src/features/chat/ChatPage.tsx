@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
 import { ChatSkyBackdrop } from "@/components/layout/ChatSkyBackdrop";
+import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
 import { SidebarNotice } from "@/components/layout/SidebarNotice";
 import { SidebarUser } from "@/components/layout/SidebarUser";
 import { WorkspaceTopbar } from "@/components/layout/WorkspaceTopbar";
@@ -237,9 +238,23 @@ function pickNextSession(ordered: ChatSession[], removedIds: string[]): ChatSess
   return remaining[remaining.length - 1];
 }
 
-/** 助手回答中的“深度思考过程”折叠块：历史消息默认收起，流式生成时默认展开。 */
-function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+/** 助手回答中的“深度思考过程”折叠块：live 为真时正文随流式输出自动滚到底部。 */
+function ReasoningBlock({
+  text,
+  defaultOpen = false,
+  live = false,
+}: {
+  text: string;
+  defaultOpen?: boolean;
+  live?: boolean;
+}) {
   const [open, setOpen] = useState(defaultOpen);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!live || !open) return;
+    const body = bodyRef.current;
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [live, open, text]);
   if (!text) return null;
   return (
     <div className={cn("gc-reasoning", open && "open")}>
@@ -253,7 +268,7 @@ function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOp
         <span>深度思考过程</span>
         <Icon name="chevron-right" className="gc-chev" />
       </button>
-      {open ? <div className="gc-reasoning-body">{text}</div> : null}
+      {open ? <div className="gc-reasoning-body" ref={bodyRef}>{text}</div> : null}
     </div>
   );
 }
@@ -329,6 +344,8 @@ export function ChatPage() {
   const [streamRefs, setStreamRefs] = useState<MessageReferenceItem[]>([]);
   const [routeCategory, setRouteCategory] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  /** 每个会话已生成完成、但用户尚未查看的回复数量；用于侧栏红色数字徽标。 */
+  const [completedCounts, setCompletedCounts] = useState<Record<string, number>>({});
 
   // ── 侧栏交互状态 ─────────────────────────────────────────────
   const [query, setQuery] = useState("");
@@ -462,6 +479,24 @@ export function ChatPage() {
     setFailed(null);
   }, []);
 
+  /** 流式回答完成时累加该会话的未查看完成数；侧栏立即由加载动画切换为红色数字。 */
+  const markSessionCompleted = useCallback((sessionId: string) => {
+    setCompletedCounts((previous) => ({
+      ...previous,
+      [sessionId]: (previous[sessionId] ?? 0) + 1,
+    }));
+  }, []);
+
+  /** 用户点开会话或重新发送时清除该会话的红色完成提示。 */
+  const clearSessionCompleted = useCallback((sessionId: string) => {
+    setCompletedCounts((previous) => {
+      if (!previous[sessionId]) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+
   /** 加载侧栏会话列表，并把当前会话对象同步为服务端最新值（标题/活跃时间等）。 */
   const loadSessions = useCallback(async (): Promise<void> => {
     try {
@@ -493,6 +528,7 @@ export function ChatPage() {
     messagesSeqRef.current += 1;
     const seq = messagesSeqRef.current;
     visibleSessionIdRef.current = session.id;
+    clearSessionCompleted(session.id);
     restoreVisibleStream(session.id);
     stickRef.current = true;
     scrollInstantRef.current = true;
@@ -516,7 +552,7 @@ export function ChatPage() {
     } finally {
       if (messagesSeqRef.current === seq) setLoadingMessages(false);
     }
-  }, [restoreVisibleStream, syncSessionParam, toast]);
+  }, [clearSessionCompleted, restoreVisibleStream, syncSessionParam, toast]);
 
   /** 回到“新对话”空态：清空当前视图与消息；已有后台流继续运行，但不再展示在空态上。 */
   const clearConversation = useCallback(() => {
@@ -1030,6 +1066,17 @@ export function ChatPage() {
     );
     const nextSession = currentDeleted ? pickNextSession(visibleOrderedSessions, ids) : null;
     if (currentDeleted || streamDeleted) stopActiveStream();
+    setCompletedCounts((previous) => {
+      const next = { ...previous };
+      let changed = false;
+      for (const id of ids) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
     setConfirmBusy(true);
     try {
       if (isBatch) await generalApi.batch({ ids, action: "delete" });
@@ -1144,6 +1191,8 @@ export function ChatPage() {
       toggleSelected(session.id);
       return;
     }
+    // 点击历史项视为已查看：清除红色数字；若仍处于后台生成则加载动画优先。
+    clearSessionCompleted(session.id);
     if (active && !loadError) {
       setMobileSidebarOpen(false);
       return;
@@ -1257,6 +1306,7 @@ export function ChatPage() {
       activeSessionId = sessionId;
       activeStreamSessionRef.current = sessionId;
       visibleSessionIdRef.current = sessionId;
+      clearSessionCompleted(sessionId);
       delete failedRef.current[sessionId];
       setFailed(null);
 
@@ -1319,6 +1369,8 @@ export function ChatPage() {
               const finalText = textRef.current;
               const finalReasoning = reasoningRef.current;
               const finalRefs = refsRef.current;
+              // SSE done 到达即视为流结束：先切出红色数字，再回读落库消息，避免等待回读期间仍显示加载动画。
+              markSessionCompleted(sessionId);
               try {
                 const list = await generalApi.messages(sessionId);
                 if (streamSeqRef.current !== seq) return;
@@ -1515,6 +1567,12 @@ export function ChatPage() {
                       const editing = editingId === session.id;
                       const selected = selectedIds.has(session.id);
                       const menuTarget = menu?.sessionId === session.id;
+                      const unreadCount = completedCounts[session.id] ?? 0;
+                      // done 事件写入 completedCounts 后优先显示红色数字；加载动画只在未完成时显示。
+                      const streamingSession = streaming
+                        && activeStreamSessionRef.current === session.id
+                        && unreadCount === 0;
+                      const hasStatus = streamingSession || unreadCount > 0;
                       return (
                         <div
                           key={session.id}
@@ -1526,6 +1584,7 @@ export function ChatPage() {
                             menuTarget && "menu-target",
                             batchMode && "batch",
                             selected && "selected",
+                            hasStatus && "has-status",
                           )}
                           aria-current={active ? "true" : undefined}
                           aria-checked={batchMode ? selected : undefined}
@@ -1565,6 +1624,15 @@ export function ChatPage() {
                           ) : (
                             <>
                               <span className="gc-h-title">{title}</span>
+                              {!batchMode && hasStatus ? (
+                                <span className="gc-h-status">
+                                  {streamingSession ? (
+                                    <SessionActivityIndicator phase="streaming" />
+                                  ) : (
+                                    <SessionActivityIndicator phase="unread" count={unreadCount} />
+                                  )}
+                                </span>
+                              ) : null}
                               {!batchMode ? (
                                 <div className="gc-h-side">
                                   <span className="gc-h-time">
@@ -1748,7 +1816,7 @@ export function ChatPage() {
                         <div className="gc-msg gc-msg-assistant">
                           <span className="gc-ai-mark" aria-hidden="true"><Icon name="logo" logo /></span>
                           <div className="gc-ai-body">
-                            {streamReasoning ? <ReasoningBlock text={streamReasoning} defaultOpen /> : null}
+  {streamReasoning ? <ReasoningBlock text={streamReasoning} defaultOpen live /> : null}
                             {routeCategory ? (
                               <div className="gc-route-tag">
                                 <Icon name="layers" />参考分类：{routeCategory}

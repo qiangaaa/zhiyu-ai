@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { useSSE } from "@/hooks/useSSE";
@@ -142,6 +143,12 @@ function SourceChips({ references }: { references?: MessageReferenceItem[] | nul
 /** 思考过程折叠块：默认收起；流式生成时默认展开并跟随最新内容更新。 */
 function ReasoningBlock({ text, defaultOpen = false, live = false }: { text: string; defaultOpen?: boolean; live?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!live || !open) return;
+    const body = bodyRef.current;
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [live, open, text]);
   return (
     <div className={cn("ac-reasoning", open && "open")}>
       <button
@@ -154,7 +161,7 @@ function ReasoningBlock({ text, defaultOpen = false, live = false }: { text: str
         <span>{live ? "正在思考…" : "思考过程"}</span>
         <Icon name="chevron-right" className="ac-rev-chev" />
       </button>
-      {open ? <div className="ac-reasoning-body">{text}</div> : null}
+      {open ? <div className="ac-reasoning-body" ref={bodyRef}>{text}</div> : null}
     </div>
   );
 }
@@ -211,6 +218,8 @@ export function AppChatPage() {
   const [streamRefs, setStreamRefs] = useState<MessageReferenceItem[]>([]);
   // 失败后保留刚才的问题，供「重试刚才的问题」重发（docs/12 §D8、C4）。
   const [failed, setFailed] = useState<string | null>(null);
+  /** 每个应用会话已生成完成、但尚未查看的回复数量；用于历史列红色数字。 */
+  const [completedCounts, setCompletedCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   // 切换/打开会话时单独标记消息加载中，避免先闪一下空态再出现消息。
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -322,6 +331,24 @@ export function AppChatPage() {
     setStreamReasoning("");
     setStreamRefs([]);
     setFailed(null);
+  }, []);
+
+  /** 应用对话流结束时累加该会话未查看完成数，立即替换历史列加载动画。 */
+  const markSessionCompleted = useCallback((sessionId: string) => {
+    setCompletedCounts((previous) => ({
+      ...previous,
+      [sessionId]: (previous[sessionId] ?? 0) + 1,
+    }));
+  }, []);
+
+  /** 用户打开该应用会话时清除红色完成数字。 */
+  const clearSessionCompleted = useCallback((sessionId: string) => {
+    setCompletedCounts((previous) => {
+      if (!previous[sessionId]) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
   }, []);
 
   /** 拉取并刷新会话列表：同步当前会话的标题/活跃时间，若已不存在则清空选中。 */
@@ -436,6 +463,7 @@ export function AppChatPage() {
   const openSession = async (session: ChatSession) => {
     messagesReqRef.current += 1;
     visibleSessionIdRef.current = session.id;
+    clearSessionCompleted(session.id);
     restoreVisibleStream(session.id);
     setCurrent(session);
     setMessages([]);
@@ -460,6 +488,7 @@ export function AppChatPage() {
       messagesReqRef.current += 1;
       const session = await sessionApi.create(appId);
       visibleSessionIdRef.current = session.id;
+      clearSessionCompleted(session.id);
       restoreVisibleStream(session.id);
       setMessages([]);
       setCurrent(session);
@@ -508,6 +537,7 @@ export function AppChatPage() {
     // 记录本轮流归属，停止或删除会话后丢弃迟到的 SSE 事件。
     streamSessionRef.current = sessionId;
     visibleSessionIdRef.current = sessionId;
+    clearSessionCompleted(sessionId);
     delete failedRef.current[sessionId];
     setDraft("");
     setFailed(null);
@@ -561,6 +591,8 @@ export function AppChatPage() {
               setStreamRefs([]);
             }
           } else if (event.type === "done") {
+            // done 到达即流结束：先切出红色数字，再回读落库消息。
+            markSessionCompleted(sessionId);
             // 以服务端落库结果为准回读，避免本地闭包丢内容/引用。
             try {
               const list = await sessionApi.messages(sessionId);
@@ -744,6 +776,7 @@ export function AppChatPage() {
     try {
       await sessionApi.remove(target.id);
       setDeleteTarget(null);
+      clearSessionCompleted(target.id);
       // 先在本地移除，刷新失败时也不会继续展示已删除会话。
       setSessions((prev) => prev.filter((item) => item.id !== target.id));
       if (wasCurrent || streamDeleted) {
@@ -941,9 +974,19 @@ export function AppChatPage() {
                 {group.items.map((session) => {
                   const active = current?.id === session.id;
                   const menuOpen = menu?.session.id === session.id;
+                  const unreadCount = completedCounts[session.id] ?? 0;
+                  const streamingSession = streaming
+                    && streamSessionRef.current === session.id
+                    && unreadCount === 0;
+                  const hasStatus = streamingSession || unreadCount > 0;
                   return (
                     <div
-                      className={cn("ac-item", active && "ac-item-active", menuOpen && "ac-item-menu-open")}
+                      className={cn(
+                        "ac-item",
+                        active && "ac-item-active",
+                        menuOpen && "ac-item-menu-open",
+                        hasStatus && "has-status",
+                      )}
                       key={session.id}
                     >
                       <button
@@ -956,6 +999,15 @@ export function AppChatPage() {
                         <span className="ac-item-title">{session.title || "新对话"}</span>
                         <span className="ac-item-meta">{formatSessionTime(sessionTime(session)) || "刚刚"}</span>
                       </button>
+                      {hasStatus ? (
+                        <span className="ac-h-status">
+                          {streamingSession ? (
+                            <SessionActivityIndicator phase="streaming" />
+                          ) : (
+                            <SessionActivityIndicator phase="unread" count={unreadCount} />
+                          )}
+                        </span>
+                      ) : null}
                       <button
                         type="button"
                         className="ac-item-more"
