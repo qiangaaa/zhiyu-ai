@@ -63,6 +63,13 @@ _ARTICLE_RE = re.compile(
     r"第\s*([零〇一二两三四五六七八九十百千万\d]+)\s*条"
     r"(?:\s*之\s*([零〇一二三四五六七八九十百千万\d]+))?"
 )
+# 条文标题只认行首/换行后的“第X条[之一]”且后面必须是空白或常见标点；
+# 正文里的“依照本法第X条…”只是交叉引用，不能算同一条文命中。
+_ARTICLE_HEADING_RE = re.compile(
+    r"(?m)^[ \t]*第[ \t]*([零〇一二两三四五六七八九十百千万\d]+)[ \t]*条"
+    r"(?:[ \t]*之[ \t]*([零〇一二三四五六七八九十百千万\d]+))?"
+    r"(?=[ \t:：、.．]|$)"
+)
 # 这些文件名片段太泛，未加书名号时不能仅凭子串命中就抢路由。
 _GENERIC_BOOK_NAMES = frozenset({"制度", "手册", "规定", "办法", "通知", "指南", "说明", "文档"})
 
@@ -99,17 +106,50 @@ def book_titles(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(titles))
 
 
-def article_numbers(text: str) -> tuple[int, ...]:
-    """抽取“第X条”并规范成阿拉伯数字；兼容中文数字、空格与“第X条之一”。
+def _article_source(text: str) -> str:
+    """条文识别用文本：NFKC 归一但保留换行，才能判断是否位于行首。"""
+    source = unicodedata.normalize("NFKC", text or "")
+    return source.replace(_IDEOGRAPHIC_SPACE, " ")
 
-    只返回条文号整数，供精确匹配；不匹配“第几条”这种没有具体数字的问法。
+
+def _article_key(match: re.Match[str]) -> str:
+    """把“第577条之一”归一成带后缀的唯一键“577-1”；无后缀时返回“577”。"""
+    number = int(_cn_number(match.group(1)))
+    if number <= 0:
+        return ""
+    suffix = match.group(2)
+    if suffix:
+        suffix_number = _cn_number(suffix)
+        if suffix_number:
+            return f"{number}-{suffix_number}"
+    return str(number)
+
+
+def article_numbers(text: str) -> tuple[str, ...]:
+    """抽取“第X条/第X条之一”并归一成保留后缀的字符串键（如 577、577-1）。
+
+    用于查询侧提取，任意位置出现均可（用户可能写“依照第577条”）。
+    不匹配“第几条”这种没有具体数字的问法。
     """
-    numbers: list[int] = []
-    for match in _ARTICLE_RE.finditer(normalize(text)):
-        number = int(_cn_number(match.group(1)))
-        if number > 0 and number not in numbers:
-            numbers.append(number)
+    numbers: list[str] = []
+    for match in _ARTICLE_RE.finditer(_article_source(text)):
+        key = _article_key(match)
+        if key and key not in numbers:
+            numbers.append(key)
     return tuple(numbers)
+
+
+def article_headings(text: str) -> tuple[tuple[str, int], ...]:
+    """只抽取条文标题位置（行首/换行后，条文号后带空白或标点）的条文键与偏移。
+
+    用于知识库内容和元数据加权，排除正文里的“依照本法第X条”交叉引用。
+    """
+    headings: list[tuple[str, int]] = []
+    for match in _ARTICLE_HEADING_RE.finditer(_article_source(text)):
+        key = _article_key(match)
+        if key:
+            headings.append((key, match.start()))
+    return tuple(headings)
 
 
 def _book_name_variants(filename: str) -> tuple[str, ...]:
@@ -208,7 +248,7 @@ class RewrittenQuery:
     used_history: bool = False
     # 精确引用：书名号书名与“第X条”条文号，供元数据加权和条文直查使用。
     books: tuple[str, ...] = ()
-    articles: tuple[int, ...] = ()
+    articles: tuple[str, ...] = ()
 
     @property
     def families(self) -> set[str]:
@@ -320,7 +360,8 @@ def apply_metadata_boost(
             # 书名/文件名变体命中，及切片正文包含目标条文号：两个独立精确信号。
             if book_boost and document_matches_book(rewritten.text, name):
                 multiplier *= 1 + book_boost
-            if article_boost and query_articles and query_articles & set(article_numbers(hit.content)):
+            hit_articles = {key for key, _offset in article_headings(hit.content)}
+            if article_boost and query_articles and query_articles & hit_articles:
                 multiplier *= 1 + article_boost
         if abs(multiplier - 1.0) < 1e-9:
             boosted.append(hit)

@@ -772,7 +772,8 @@ def test_fork_copies_all_messages_and_references(client, env):
         assert new["id"] != old["id"]
         assert new["reasoning_content"] == old["reasoning_content"]
         assert new["token_usage"] == old["token_usage"]
-        assert new["is_compacted"] == old["is_compacted"]
+        # fork 不复制旧摘要，复制出的消息必须重新进入可压缩历史。
+        assert new["is_compacted"] is False
         assert new["params_snapshot"] == old["params_snapshot"]
 
     # 引用顺序与接口可见字段一致（snippet 在通用消息接口恒为空）。

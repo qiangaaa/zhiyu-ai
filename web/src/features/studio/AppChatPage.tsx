@@ -40,6 +40,12 @@ const MENU_HEIGHT = 84;
 
 type SessionGroupKey = "today" | "yesterday" | "earlier";
 
+/** 一轮发送的附件范围快照，用于失败后跨会话切换仍可原样重试。 */
+type StudioAttachmentTurnOptions = {
+  selection?: Record<string, number[]>;
+  continueIds?: string[];
+};
+
 interface SessionGroup {
   key: SessionGroupKey;
   label: string;
@@ -221,6 +227,8 @@ export function AppChatPage() {
   const failedRef = useRef<Record<string, string>>({});
   /** 按会话保存失败时的附件，重试同一问题时继续使用这些附件。 */
   const failedAttachmentsRef = useRef<Record<string, ChatAttachment[]>>({});
+  /** 按会话保存失败时的手动选片/继续读取选项，切回会话后重试不丢范围。 */
+  const failedTurnOptionsRef = useRef<Record<string, StudioAttachmentTurnOptions>>({});
   // 消息请求序号；快速切换会话时只接受最后一次响应。
   const messagesReqRef = useRef(0);
   // 初始加载序号；路由切换或重复加载时丢弃过期响应。
@@ -340,6 +348,7 @@ export function AppChatPage() {
     refsRef.current = [];
     failedRef.current = {};
     failedAttachmentsRef.current = {};
+    failedTurnOptionsRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
@@ -349,17 +358,19 @@ export function AppChatPage() {
 
   /** 切换会话时只恢复/清空可见的流式状态，后台流的 ref 缓冲保持不动。 */
   const restoreVisibleStream = useCallback((sessionId: string | null) => {
+    // 失败记录与流归属解耦：即使错误后的 finally 已清空 streamSessionRef，
+    // 切回失败会话也应恢复重试气泡，而不是走 else 分支清成 null。
+    setFailed(sessionId ? failedRef.current[sessionId] ?? null : null);
     if (sessionId && streamSessionRef.current === sessionId) {
       setStreamText(textRef.current);
       setStreamReasoning(reasoningRef.current);
       setStreamRefs(refsRef.current);
-      setFailed(failedRef.current[sessionId] ?? null);
       return;
     }
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
-    setFailed(null);
+    if (!sessionId) setFailed(null);
   }, []);
 
   /** 应用对话流结束时累加该会话未查看完成数，立即替换历史列加载动画。 */
@@ -550,14 +561,14 @@ export function AppChatPage() {
   const send = async (
     raw?: string,
     retryAttachments?: ChatAttachment[],
-    turnOptions?: { attachments?: ChatAttachment[]; continueIds?: string[] },
+    turnOptions?: { attachments?: ChatAttachment[]; selection?: Record<string, number[]>; continueIds?: string[] },
   ) => {
     const usingRetryAttachments = retryAttachments !== undefined || turnOptions?.attachments !== undefined;
     const pendingAttachments = turnOptions?.attachments ?? retryAttachments ?? attachments;
     const continueIds = (turnOptions?.continueIds ?? []).filter((id) => (
       pendingAttachments.some((item) => item.id === id)
     ));
-    const pendingSelection = Object.fromEntries(
+    const pendingSelection = turnOptions?.selection ?? Object.fromEntries(
       Object.entries(attachmentSelections).filter(([id, indices]) => (
         indices.length > 0 && !continueIds.includes(id)
         && pendingAttachments.some((item) => item.id === id)
@@ -595,6 +606,7 @@ export function AppChatPage() {
     clearSessionCompleted(sessionId);
     delete failedRef.current[sessionId];
     delete failedAttachmentsRef.current[sessionId];
+    delete failedTurnOptionsRef.current[sessionId];
     setDraft("");
     setFailed(null);
     textRef.current = "";
@@ -655,6 +667,7 @@ export function AppChatPage() {
             toast(event.data.message);
             failedRef.current[sessionId] = content;
             failedAttachmentsRef.current[sessionId] = pendingAttachments;
+            failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
             // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
             textRef.current = "";
             reasoningRef.current = "";
@@ -694,6 +707,7 @@ export function AppChatPage() {
               refsRef.current = [];
               delete failedRef.current[sessionId];
               delete failedAttachmentsRef.current[sessionId];
+              delete failedTurnOptionsRef.current[sessionId];
               if (visible()) {
                 setFailed(null);
                 setStreamText("");
@@ -710,6 +724,7 @@ export function AppChatPage() {
           toast(message);
           failedRef.current[sessionId] = content;
           failedAttachmentsRef.current[sessionId] = pendingAttachments;
+          failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
           textRef.current = "";
           reasoningRef.current = "";
           refsRef.current = [];
@@ -728,10 +743,20 @@ export function AppChatPage() {
   /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免出现两条相同问题（C4）。 */
   const retry = () => {
     if (!failed || streaming) return;
-    setMessages((prev) => prev.filter((m) => !(m.id.startsWith("temp-") && m.content === failed)));
+    // 切回会话后消息可能来自服务端（真实用户消息 ID）；移除末尾同内容 user
+    // 消息既去重临时消息也去重真实失败消息，重试时只保留一份提问。
+    setMessages((prev) => {
+      let end = prev.length;
+      while (end > 0 && prev[end - 1].role === "user" && prev[end - 1].content === failed) end -= 1;
+      return prev.slice(0, end);
+    });
     const sessionId = visibleSessionIdRef.current;
     const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
-    void send(failed, retryAttachments);
+    const options = sessionId ? failedTurnOptionsRef.current[sessionId] : undefined;
+    void send(failed, retryAttachments, options ? {
+      selection: options.selection,
+      continueIds: options.continueIds,
+    } : undefined);
   };
 
   /** 应用目录中的选择：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */

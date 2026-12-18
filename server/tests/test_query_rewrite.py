@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.services import query_rewrite
 from app.services.query_rewrite import (
     apply_metadata_boost,
+    article_headings,
     article_numbers,
     document_matches_book,
     normalize,
@@ -52,9 +53,19 @@ def test_extract_book_and_article_references():
     """《书名》与第X条可被抽取；中文/阿拉伯数字与空格归一成条文号。"""
     result = rewrite("请查《中华人民共和国民法典》第五百七十七条，以及第 12 条")
     assert result.books == ("中华人民共和国民法典",)
-    assert result.articles == (577, 12)
-    assert article_numbers("第一百零二条、第0条、第几条") == (102,)
-    assert article_numbers("第577条之一") == (577,)
+    assert result.articles == ("577", "12")
+    assert article_numbers("第一百零二条、第0条、第几条") == ("102",)
+    # “之一”必须是独立条文键，不能和基础条文 577 混为一条。
+    assert article_numbers("第577条之一、第577条") == ("577-1", "577")
+
+
+def test_article_headings_exclude_body_cross_references_and_preserve_suffix():
+    """R8：条文直查/元数据加权只认行首标题，正文里的“依照第X条”不算标题。"""
+    content = "第五百七十七条 合同解除。\n依照本法第五百六十三条规定处理。\n第五百七十七条之一 特别规定。"
+    headings = article_headings(content)
+    assert [key for key, _offset in headings] == ["577", "577-1"]
+    assert article_headings("依照本法第五百七十七条规定处理。") == ()
+    assert article_numbers(content) == ("577", "563", "577-1")
 
 
 def test_document_matches_book_by_quoted_or_short_name():
@@ -81,6 +92,19 @@ def test_metadata_boost_prioritizes_exact_book_and_article():
     by_id = {hit.chunk_id: hit for hit in ranked}
     assert by_id["right"].meta_boost > by_id["wrong-article"].meta_boost
     assert by_id["right"].meta_boost > by_id["wrong-book"].meta_boost
+
+
+def test_metadata_boost_ignores_article_body_cross_reference():
+    """R8：正文里援引同一条文号不应获得“命中条文标题”的加权。"""
+    names = {"d-book": "中华人民共和国民法典.pdf"}
+    hits = [
+        SearchHit("ref", "d-book", "依照本法第五百七十七条规定处理。", None, 10.0, "rrf", 0.8),
+        SearchHit("title", "d-book", "第五百七十七条 合同解除。", None, 10.0, "rrf", 0.8),
+    ]
+    ranked = apply_metadata_boost(
+        hits, names, rewrite("第五百七十七条"), article_boost=0.8,
+    )
+    assert ranked[0].chunk_id == "title"
 
 
 def test_stage_tags_dedupe_preserving_order():

@@ -13,6 +13,7 @@ from app.core.responses import BizError, ok
 from app.core.security import generate_password, hash_password
 from app.models import (
     AuditLog,
+    ConversationGroup,
     FriendRequest,
     Friendship,
     Notification,
@@ -29,7 +30,7 @@ from app.schemas.invite import (
     RegistrationSettingsPatch,
 )
 from app.schemas.user import AdminPasswordReset, AdminUserCreate, AdminUserOut, AdminUserPatch
-from app.services import audit_service, auth_service, runtime_settings
+from app.services import attachment_service, audit_service, auth_service, runtime_settings
 from app.services.user_service import get_workspace_name
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -311,6 +312,8 @@ def delete_user(
     snapshot = {"username": user.username, "role": user.role, "status": user.status}
     auth_service.revoke_user_refresh_tokens(redis, user.id)
     # 显式删除从属记录（SQLite/达梦对级联删除支持不一致）。
+    attachment_paths = attachment_service.delete_user_attachments(db, user_id)
+    db.query(ConversationGroup).filter_by(user_id=user_id).delete(synchronize_session=False)
     db.query(UserSettings).filter_by(user_id=user_id).delete()
     db.query(Workspace).filter_by(owner_id=user_id).delete()
     db.query(Notification).filter_by(user_id=user_id).delete()
@@ -330,4 +333,6 @@ def delete_user(
         target_id=user.id, detail=snapshot, ip=_client_ip(request),
     )
     db.commit()
+    # 事务提交成功后再删磁盘，回滚时附件文件仍然可用。
+    attachment_service.cleanup_unused_paths(db, attachment_paths)
     return ok(None, "用户已删除")

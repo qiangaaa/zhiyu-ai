@@ -300,13 +300,15 @@ def batch_sessions(
     audit_action = BATCH_AUDIT_ACTIONS[action]
 
     if action == "delete":
+        cleanup_paths: set[str] = set()
         for conversation in ordered:
-            conversation_service.delete_session(db, conversation)
+            cleanup_paths |= conversation_service.delete_session(db, conversation)
         audit_record(
             db, actor=user, action=audit_action, target_type="session",
             detail={"ids": ids}, ip=_client_ip(request),
         )
         db.commit()
+        attachment_service.cleanup_unused_paths(db, cleanup_paths)
         return ok({
             "action": action, "deleted": len(ids), "affected": len(ids), "ids": ids,
         })
@@ -469,8 +471,9 @@ def delete_session(
         db, actor=user, action="general.session.delete", target_type="session",
         target_id=session_id, ip=_client_ip(request),
     )
-    conversation_service.delete_session(db, conversation)
+    cleanup_paths = conversation_service.delete_session(db, conversation)
     db.commit()
+    attachment_service.cleanup_unused_paths(db, cleanup_paths)
     return ok(None)
 
 
@@ -545,13 +548,15 @@ def fork_session(
             reasoning_content=message.reasoning_content,
             token_usage=message.token_usage,
             is_debug=message.is_debug,
-            is_compacted=message.is_compacted,
+            # fork 不复制旧摘要，因此旧消息必须重新参与可压缩历史；否则既无摘要
+            # 又因 is_compacted=True 被 compact 永久跳过，续写会话会丢历史。
+            is_compacted=False,
             params_snapshot=message.params_snapshot,
             tool_calls=message.tool_calls,
-            attachment_context=message.attachment_context,
             created_at=cursor,
         )
         db.add(copied_message)
+        attachment_id_map: dict[str, str] = {}
         # 续写复制附件元数据行并共享同一存储文件；未关联旧消息或旧会话时保留独立行。
         for source_attachment in attachments_by_message.get(message.id, []):
             copied_attachment_id = new_id()
@@ -569,6 +574,10 @@ def fork_session(
             attachment_service.clone_attachment_chunks(
                 db, source_attachment.id, copied_attachment_id
             )
+            attachment_id_map[source_attachment.id] = copied_attachment_id
+        copied_message.attachment_context = attachment_service.remap_attachment_context(
+            message.attachment_context, attachment_id_map
+        )
         for ref in refs_by_message.get(message.id, []):
             cursor += timedelta(seconds=1)
             db.add(MessageReference(

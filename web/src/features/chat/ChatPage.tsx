@@ -54,6 +54,12 @@ const MENU_ESTIMATED_HEIGHT = 372;
 /** 近一周时间显示用的星期文案，索引与 Date#getDay 对齐。 */
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 
+/** 一轮发送的附件范围快照，用于失败后跨会话切换仍可原样重试。 */
+type ChatAttachmentTurnOptions = {
+  selection?: Record<string, number[]>;
+  continueIds?: string[];
+};
+
 /** 侧栏历史的一个分区：置顶、用户分组或日期分组。 */
 interface HistorySection {
   key: string;
@@ -415,6 +421,8 @@ export function ChatPage() {
   const failedRef = useRef<Record<string, string>>({});
   /** 按会话保存失败时已上传的附件，重试时随同一问题再次提交。 */
   const failedAttachmentsRef = useRef<Record<string, ChatAttachment[]>>({});
+  /** 按会话保存失败时的手动选片/继续读取选项，切回会话后重试不丢范围。 */
+  const failedTurnOptionsRef = useRef<Record<string, ChatAttachmentTurnOptions>>({});
   /** 当前后台流所属会话；切换会话时不清空，流结束后清理。 */
   const activeStreamSessionRef = useRef<string | null>(null);
   /** 当前正在查看的会话；用于判断流式回调是否应更新界面。 */
@@ -484,6 +492,7 @@ export function ChatPage() {
     routeRef.current = null;
     failedRef.current = {};
     failedAttachmentsRef.current = {};
+    failedTurnOptionsRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
@@ -493,19 +502,21 @@ export function ChatPage() {
 
   /** 切换会话时只切换“可见”的流式状态，后台流的 ref 缓冲保持不动。 */
   const restoreVisibleStream = useCallback((sessionId: string | null) => {
+    // 失败记录按会话独立于“是否仍在流式”恢复；错误后的 finally 会清掉
+    // activeStreamSessionRef，旧逻辑因此永远走不到恢复分支，重试气泡丢失。
+    setFailed(sessionId ? failedRef.current[sessionId] ?? null : null);
     if (sessionId && activeStreamSessionRef.current === sessionId) {
       setStreamText(textRef.current);
       setStreamReasoning(reasoningRef.current);
       setStreamRefs(refsRef.current);
       setRouteCategory(routeRef.current);
-      setFailed(failedRef.current[sessionId] ?? null);
       return;
     }
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
     setRouteCategory(null);
-    setFailed(null);
+    if (!sessionId) setFailed(null);
   }, []);
 
   /** 流式回答完成时累加该会话的未查看完成数；侧栏立即由加载动画切换为红色数字。 */
@@ -1286,14 +1297,14 @@ export function ChatPage() {
   const send = async (
     raw?: string,
     retryAttachments?: ChatAttachment[],
-    turnOptions?: { attachments?: ChatAttachment[]; continueIds?: string[] },
+    turnOptions?: { attachments?: ChatAttachment[]; selection?: Record<string, number[]>; continueIds?: string[] },
   ): Promise<void> => {
     const usingRetryAttachments = retryAttachments !== undefined || turnOptions?.attachments !== undefined;
     const pendingAttachments = turnOptions?.attachments ?? retryAttachments ?? attachments;
     const continueIds = (turnOptions?.continueIds ?? []).filter((id) => (
       pendingAttachments.some((item) => item.id === id)
     ));
-    const pendingSelection = Object.fromEntries(
+    const pendingSelection = turnOptions?.selection ?? Object.fromEntries(
       Object.entries(attachmentSelections).filter(([id, indices]) => (
         indices.length > 0 && !continueIds.includes(id)
         && pendingAttachments.some((item) => item.id === id)
@@ -1367,6 +1378,7 @@ export function ChatPage() {
       clearSessionCompleted(sessionId);
       delete failedRef.current[sessionId];
       delete failedAttachmentsRef.current[sessionId];
+      delete failedTurnOptionsRef.current[sessionId];
       setFailed(null);
 
       setMessages((prev) => [
@@ -1439,6 +1451,7 @@ export function ChatPage() {
               toast(event.data.message);
               failedRef.current[sessionId] = content;
               failedAttachmentsRef.current[sessionId] = pendingAttachments;
+              failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
               if (visible()) setFailed(content);
               return;
             }
@@ -1478,6 +1491,7 @@ export function ChatPage() {
               routeRef.current = null;
               delete failedRef.current[sessionId];
               delete failedAttachmentsRef.current[sessionId];
+              delete failedTurnOptionsRef.current[sessionId];
               if (visible()) {
                 setStreamText("");
                 setStreamReasoning("");
@@ -1494,6 +1508,7 @@ export function ChatPage() {
             toast(message);
             failedRef.current[sessionId] = content;
             failedAttachmentsRef.current[sessionId] = pendingAttachments;
+            failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
             if (visibleSessionIdRef.current === sessionId) setFailed(content);
           },
         },
@@ -1509,10 +1524,20 @@ export function ChatPage() {
   /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免界面出现两条相同提问。 */
   const retry = () => {
     if (!failed) return;
-    setMessages((prev) => prev.filter((message) => !(message.id.startsWith("temp-") && message.content === failed)));
+    // 切换会话回来后服务端消息里可能已有真实的失败用户消息；临时消息和真实消息
+    // 都按“末尾连续同内容 user 消息”移除，避免重试时出现两条相同提问。
+    setMessages((prev) => {
+      let end = prev.length;
+      while (end > 0 && prev[end - 1].role === "user" && prev[end - 1].content === failed) end -= 1;
+      return prev.slice(0, end);
+    });
     const sessionId = visibleSessionIdRef.current;
     const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
-    void send(failed, retryAttachments);
+    const options = sessionId ? failedTurnOptionsRef.current[sessionId] : undefined;
+    void send(failed, retryAttachments, options ? {
+      selection: options.selection,
+      continueIds: options.continueIds,
+    } : undefined);
   };
 
   /** 应用目录中的选择：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */

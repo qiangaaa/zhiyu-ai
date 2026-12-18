@@ -180,8 +180,9 @@ def delete_session(
         db, actor=user, action="session.delete", target_type="session",
         target_id=session_id, ip=_client_ip(request),
     )
-    conversation_service.delete_session(db, conversation)
+    cleanup_paths = conversation_service.delete_session(db, conversation)
     db.commit()
+    attachment_service.cleanup_unused_paths(db, cleanup_paths)
     return ok(None)
 
 

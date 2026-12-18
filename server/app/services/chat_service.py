@@ -227,6 +227,18 @@ def _recent_user_queries(db: Session, conversation_id: str, limit: int = 1) -> l
     return [content for content in rows if content]
 
 
+def _rank_context_refs(refs: list[dict]) -> list[dict]:
+    """多库合并时先按证据类型分组：exact 优先于 RRF/余弦，组内按分数降序。
+
+    不同知识库可能一个返回 exact(0.9~0.99)、另一个返回 RRF(数十)；直接比较
+    score 会让 exact 被挤出上下文。sort 稳定，同组同分保持检索库顺序。
+    """
+    return sorted(
+        refs,
+        key=lambda ref: (0 if ref.get("score_kind") == "exact" else 1, -float(ref.get("score") or 0)),
+    )
+
+
 async def _retrieve_context(
     db: Session, user: User, assistant: Assistant, query: str,
     history_queries: list[str] | None = None,
@@ -250,9 +262,8 @@ async def _retrieve_context(
                 filenames[ref["document_id"]] = doc.filename
                 ref["filename"] = doc.filename
         all_refs.extend(refs)
-    # 按得分降序取前 4 条，避免多库叠加撑大上下文。
-    all_refs.sort(key=lambda r: r.get("score", 0), reverse=True)
-    top_refs = all_refs[:4]
+    # 先按证据类型分组（exact 优先），避免 RRF 高分数把精确条文挤出上下文。
+    top_refs = _rank_context_refs(all_refs)[:4]
     # B4：hits_to_refs 每库都从 1 开始编号，合并后统一重排，
     # 否则 system prompt 的 [1] 与界面引用 chip 对不上。
     for index, ref in enumerate(top_refs, start=1):
@@ -457,15 +468,9 @@ def _persist_user_message(
     if attachment_context:
         # 复用旧附件时 bind_to_message 会克隆新附件 ID，使用记录同步换键，
         # 否则页面的阅读进度会按旧 ID 找不到当前消息的附件。
-        remapped = dict(attachment_context)
-        for key in ("used", "unread", "total", "modes"):
-            values = attachment_context.get(key)
-            if isinstance(values, dict):
-                remapped[key] = {
-                    binding_map.get(attachment_id, attachment_id): value
-                    for attachment_id, value in values.items()
-                }
-        message.attachment_context = remapped
+        message.attachment_context = attachment_service.remap_attachment_context(
+            attachment_context, binding_map
+        )
     else:
         message.attachment_context = None
     conversation.last_active_at = now

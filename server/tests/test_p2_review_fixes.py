@@ -227,6 +227,79 @@ def test_b4_multiple_kb_reference_index_continuous(client, app_with_model, monke
     assert indices == [1, 2, 3, 4]
 
 
+def test_b4b_exact_reference_stays_first_when_hybrid_rrf_spans_multiple_kbs(
+    client, app_with_model, monkeypatch
+):
+    """R9：hybrid=True 时多库合并，exact 不能因 RRF 分数量纲更高被挤出 top4。"""
+    from app.core.config import settings
+    from app.models import AssistantKbBinding, KnowledgeBase
+    from app.services.vector_store import SearchHit
+
+    aid, h, _mid = app_with_model
+    sid = _session(client, aid, h)
+    db_gen = client.app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    try:
+        owner_id = db.execute(
+            select(Assistant.owner_id).where(Assistant.id == aid)
+        ).scalar_one()
+        kb_ids = []
+        for index in range(2):
+            kb = KnowledgeBase(
+                id=new_id(), owner_id=owner_id, name=f"混合精确排序库{index}",
+                embedding_model=settings.embedding_model_name,
+                embedding_dim=settings.embedding_dim,
+            )
+            db.add(kb)
+            db.flush()
+            db.add(AssistantKbBinding(assistant_id=aid, kb_id=kb.id))
+            kb_ids.append(kb.id)
+        db.commit()
+    finally:
+        db.close()
+        db_gen.close()
+
+    async def fake_search_kb(_db, _user, kb_id, _query, top_k=4, history_queries=None):
+        """模拟一个库返回 exact 条文、另一个库返回高分 RRF 候选。"""
+        if kb_id == kb_ids[0]:
+            return [SearchHit(
+                "exact-heading", "doc-exact", "第五百七十七条 当事人可以解除合同。",
+                1, 0.95, "exact", None,
+            )]
+        return [
+            SearchHit(
+                f"rrf-{i}", "doc-rrf", f"RRF 普通片段 {i}", i + 1,
+                50.0 - i, "rrf", 0.8,
+            )
+            for i in range(4)
+        ]
+
+    async def fake_stream(*_args):
+        """模拟流式回答，只用于观察引用顺序。"""
+        yield {"type": "delta", "content": "回答"}
+
+    monkeypatch.setattr(settings, "hybrid_enabled", True)
+    monkeypatch.setattr("app.services.retrieval_service.search_kb", fake_search_kb)
+    monkeypatch.setattr("app.services.chat_service.stream_chat", fake_stream)
+    with client.stream("POST", f"/api/v1/sessions/{sid}/chat",
+                       json={"content": "问题"}, headers=h) as resp:
+        body = resp.read().decode("utf-8")
+    import json
+    references = []
+    for line in body.splitlines():
+        if not line.startswith("data: "):
+            continue
+        try:
+            data = json.loads(line[6:])
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(data, dict) and "index" in data and "chunk_id" in data:
+            references.append(data)
+    references.sort(key=lambda item: item["index"])
+    assert references and references[0]["chunk_id"] == "exact-heading"
+    assert references[0]["score_kind"] == "exact"
+
+
 def test_b1_delete_session_cleans_children(client, app_with_model):
     """用例6：删会话后 messages / references / summaries 全部为 0。"""
     aid, h, _mid = app_with_model
@@ -545,5 +618,3 @@ def test_f211_streaming_400_reaches_sse_error(client, app_with_model, monkeypatc
     assert "event: error" in body
     assert "invalid temperature" in body
     assert "模型服务暂时不可用" not in body
-
-

@@ -505,6 +505,23 @@ def serialize(row: ChatAttachment) -> dict[str, Any]:
     }
 
 
+def remap_attachment_context(
+    context: dict[str, Any] | None, mapping: dict[str, str]
+) -> dict[str, Any] | None:
+    """按旧附件 ID → 新附件 ID 映射重写阅读记录四个字典的键（fork/重试克隆共用）。"""
+    if not context:
+        return context
+    remapped = dict(context)
+    for key in ("used", "unread", "total", "modes"):
+        values = context.get(key)
+        if isinstance(values, dict):
+            remapped[key] = {
+                mapping.get(str(attachment_id), str(attachment_id)): value
+                for attachment_id, value in values.items()
+            }
+    return remapped
+
+
 def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
     """返回附件目录/页码/片段预览，供前端选择阅读范围与继续读取。
 
@@ -516,6 +533,9 @@ def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
         .where(ChatAttachmentChunk.attachment_id == row.id)
         .order_by(ChatAttachmentChunk.chunk_index)
     ).scalars().all())
+    if not chunks:
+        # 图片及 0016 之前的旧附件没有分片；目录接口应返回空目录而不是 500。
+        return {"attachment": serialize(row), "chunks": [], "sections": [], "pages": []}
     pages: list[dict[str, Any]] = []
     for chunk in chunks:
         if chunk.page_no is not None:
@@ -999,13 +1019,45 @@ def delete_pending(db: Session, user_id: str, attachment_id: str) -> None:
     _unlink_if_unused(db, paths)
 
 
-def delete_conversation_attachments(db: Session, conversation_id: str) -> None:
-    """删除会话内全部附件/分片记录，并在没有其他记录引用时清理磁盘文件。"""
+def cleanup_unused_paths(db: Session, paths: set[str]) -> None:
+    """事务提交后清理不再被任何附件记录引用的磁盘文件（含图片压缩副本）。"""
+    if paths:
+        _unlink_if_unused(db, paths)
+
+
+def delete_user_attachments(db: Session, user_id: str) -> set[str]:
+    """删除某用户的全部附件/分片记录并返回候选文件路径（提交后统一清理）。"""
+    rows = db.execute(
+        select(ChatAttachment).where(ChatAttachment.user_id == user_id)
+    ).scalars().all()
+    if not rows:
+        return set()
+    paths: set[str] = set()
+    ids: list[str] = []
+    for row in rows:
+        ids.append(row.id)
+        paths.update(_row_paths(row))
+    db.query(ChatAttachmentChunk).filter(ChatAttachmentChunk.attachment_id.in_(ids)).delete(
+        synchronize_session=False
+    )
+    db.query(ChatAttachment).filter(ChatAttachment.user_id == user_id).delete(
+        synchronize_session=False
+    )
+    db.flush()
+    return paths
+
+
+def delete_conversation_attachments(db: Session, conversation_id: str) -> set[str]:
+    """只删除会话内附件/分片记录并返回候选文件路径。
+
+    不在此处触碰磁盘：调用方必须先提交外层事务，再调用 cleanup_unused_paths，
+    否则后续审计写入或 commit 失败回滚时会出现“记录还在、文件已经删了”。
+    """
     rows = db.execute(
         select(ChatAttachment).where(ChatAttachment.conversation_id == conversation_id)
     ).scalars().all()
     if not rows:
-        return
+        return set()
     paths: set[str] = set()
     ids = [row.id for row in rows]
     for row in rows:
@@ -1017,4 +1069,4 @@ def delete_conversation_attachments(db: Session, conversation_id: str) -> None:
         synchronize_session=False
     )
     db.flush()
-    _unlink_if_unused(db, paths)
+    return paths

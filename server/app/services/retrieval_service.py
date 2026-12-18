@@ -104,25 +104,54 @@ def _exact_article_hits(
         .where(DocumentChunk.kb_id == kb_id, DocumentChunk.document_id.in_(doc_ids))
         .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
     ).scalars().all()
-    hits: list[SearchHit] = []
+    records: list[tuple[SearchHit, set[str], str, int, int]] = []
     for row in rows:
-        found = wanted & set(query_rewrite.article_numbers(row.content))
+        # 只认行首/换行后的条文标题；正文中“依照本法第X条…”只是交叉引用。
+        heading_matches = [
+            (key, offset) for key, offset in query_rewrite.article_headings(row.content)
+            if key in wanted
+        ]
+        found = {key for key, _offset in heading_matches}
         if not found:
             continue
         # 直查命中本身是可解释的强证据；分数量纲仍保持在 0~1，便于检索调试
         # 页与既有接口契约兼容（score_kind=exact 表示不是余弦分）。
         score = min(0.99, 0.9 + 0.05 * len(found) + (0.02 if matched_docs else 0.0))
-        hits.append(SearchHit(
-            chunk_id=row.id,
-            document_id=row.document_id,
-            content=row.content,
-            page_no=row.page_no,
-            score=score,
-            score_kind="exact",
-            dense_score=None,
+        records.append((
+            SearchHit(
+                chunk_id=row.id,
+                document_id=row.document_id,
+                content=row.content,
+                page_no=row.page_no,
+                score=score,
+                score_kind="exact",
+                dense_score=None,
+            ),
+            found, row.document_id, row.chunk_index, min(offset for _key, offset in heading_matches),
         ))
-    hits.sort(key=lambda hit: (-hit.score, hit.chunk_id))
-    return hits[:limit]
+    # 同分不再按随机 UUID：先文档顺序、再 chunk_index、再标题所在偏移，结果稳定可复现。
+    records.sort(key=lambda item: (-item[0].score, item[2], item[3], item[4]))
+    if not records:
+        return []
+    # 每个目标条文先保留第一个标题块，再按确定顺序补足 limit，避免某个条文
+    # 有多个候选时把所有位置占满、另一个目标条文被截断。
+    ordered: list[SearchHit] = []
+    seen: set[str] = set()
+    for target in rewritten.articles:
+        for hit, found, _doc_id, _index, _offset in records:
+            if target in found and hit.chunk_id not in seen:
+                ordered.append(hit)
+                seen.add(hit.chunk_id)
+                break
+        if len(ordered) >= limit:
+            return ordered[:limit]
+    for hit, _found, _doc_id, _index, _offset in records:
+        if len(ordered) >= limit:
+            break
+        if hit.chunk_id not in seen:
+            ordered.append(hit)
+            seen.add(hit.chunk_id)
+    return ordered[:limit]
 
 
 def _merge_exact_hits(

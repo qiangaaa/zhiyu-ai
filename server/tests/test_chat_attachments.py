@@ -1,8 +1,10 @@
 """对话附件回归：上传、文本注入、图片视觉输入、权限、删除和失败重试。"""
+import asyncio
 import base64
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -14,8 +16,18 @@ from app.core.context_budget import (
     estimate_messages_tokens,
 )
 from app.adapters.base import UpstreamError
-from app.models import ChatAttachment, ChatAttachmentChunk, User, UserSettings, Workspace
-from app.services import attachment_service
+from app.models import (
+    ChatAttachment,
+    ChatAttachmentChunk,
+    Conversation,
+    ConversationGroup,
+    Message,
+    User,
+    UserSettings,
+    Workspace,
+)
+from app.models.base import new_id
+from app.services import attachment_service, compact_service
 
 ATTACHMENTS = "/api/v1/attachments"
 GENERAL = "/api/v1/general"
@@ -557,3 +569,258 @@ def test_outline_manual_chapter_selection_and_continue_reading_with_usage(
     second_used = set(second_ctx["used"][new_attachment_id])
     assert second_used and second_used.isdisjoint(first_used)
     assert set(second_ctx["unread"][new_attachment_id]) == first_unread - second_used
+
+
+def test_fork_remaps_attachment_context_and_continue_reading(
+    client, attachment_env, monkeypatch
+):
+    """R1：fork 复制附件后阅读记录/继续读取必须使用新附件 ID，而不是旧 ID。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(
+        client, h, "fork阅读制度.txt", _long_document().encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    aid = uploaded.json()["data"]["id"]
+    outline = client.get(f"{ATTACHMENTS}/{aid}/outline", headers=h).json()["data"]
+    target = next(section for section in outline["sections"] if "第46节" in section["title"])
+    selected = list(range(target["start_index"], target["end_index"] + 1))
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    first = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "RETURNCODE-XZ991 是什么？", "model_id": attachment_env["plain"],
+        "attachment_ids": [aid], "attachment_selection": {aid: selected},
+    }, headers=h)
+    assert first.status_code == 200 and "event: done" in first.text
+    source = client.get(
+        f"{GENERAL}/sessions/{attachment_env['sid']}/messages", headers=h
+    ).json()["data"]
+    source_ctx = source[0]["attachment_context"]
+    source_used = set(source_ctx["used"][aid])
+
+    forked = client.post(
+        f"{GENERAL}/sessions/{attachment_env['sid']}/fork", headers=h
+    )
+    assert forked.status_code == 200, forked.text
+    fork_sid = forked.json()["data"]["id"]
+    fork_messages = client.get(
+        f"{GENERAL}/sessions/{fork_sid}/messages", headers=h
+    ).json()["data"]
+    fork_user = fork_messages[0]
+    new_aid = fork_user["attachments"][0]["id"]
+    assert new_aid != aid
+    fork_ctx = fork_user["attachment_context"]
+    assert fork_ctx["used"][new_aid] == source_ctx["used"][aid]
+    assert fork_ctx["unread"][new_aid] == source_ctx["unread"][aid]
+    assert fork_ctx["modes"][new_aid] == "manual"
+    assert aid not in fork_ctx["used"]
+
+    captured.clear()
+    continued = client.post(f"{GENERAL}/sessions/{fork_sid}/chat", json={
+        "content": "继续读取下一批附件内容。", "model_id": attachment_env["plain"],
+        "attachment_ids": [new_aid], "attachment_continue": [new_aid],
+    }, headers=h)
+    assert continued.status_code == 200 and "event: done" in continued.text
+    fork_after = client.get(
+        f"{GENERAL}/sessions/{fork_sid}/messages", headers=h
+    ).json()["data"]
+    last_user = [message for message in fork_after if message["role"] == "user"][-1]
+    newest_aid = last_user["attachments"][0]["id"]
+    continued_used = set(last_user["attachment_context"]["used"][newest_aid])
+    assert continued_used and continued_used.isdisjoint(source_used)
+    assert last_user["attachment_context"]["unread"][newest_aid]
+
+
+def test_fork_resets_compacted_flag_and_allows_recompact_and_continue(
+    client, attachment_env, monkeypatch
+):
+    """R2：fork 不带旧摘要但复制消息必须 is_compacted=False，能够重新压缩再续聊。"""
+    from datetime import UTC, datetime, timedelta
+
+    h = attachment_env["headers"]
+    sid = attachment_env["sid"]
+    db = _db(client)
+    try:
+        source = db.get(Conversation, sid)
+        assert source is not None
+        base = datetime.now(UTC).replace(tzinfo=None)
+        messages = []
+        for index in range(12):
+            messages.append(Message(
+                id=new_id(), conversation_id=sid,
+                role="user" if index % 2 == 0 else "assistant",
+                content=f"旧历史消息 {index}", is_compacted=index < 4,
+                created_at=base + timedelta(seconds=index),
+            ))
+        db.add_all(messages)
+        source.summary = "源会话旧摘要"
+        source.summary_version = 1
+        source.summary_up_to = messages[3].id
+        db.commit()
+    finally:
+        db.close()
+
+    forked = client.post(f"{GENERAL}/sessions/{sid}/fork", headers=h)
+    assert forked.status_code == 200, forked.text
+    fork_sid = forked.json()["data"]["id"]
+    fork_messages = client.get(
+        f"{GENERAL}/sessions/{fork_sid}/messages", headers=h
+    ).json()["data"]
+    assert len(fork_messages) == 12
+    assert all(message["is_compacted"] is False for message in fork_messages)
+
+    async def fake_complete(*_args, **_kwargs):
+        """模拟压缩模型返回新摘要，不访问网络。"""
+        return "fork 后重新压缩摘要", {"total_tokens": 12}
+
+    monkeypatch.setattr(compact_service, "complete", fake_complete)
+    db = _db(client)
+    try:
+        compacted = asyncio.run(
+            compact_service._compact_unlocked(db, fork_sid, attachment_env["plain"])
+        )
+        assert compacted is True
+        copied = db.get(Conversation, fork_sid)
+        assert copied is not None and copied.summary == "fork 后重新压缩摘要"
+    finally:
+        db.close()
+
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    follow_up = client.post(f"{GENERAL}/sessions/{fork_sid}/chat", json={
+        "content": "继续对话", "model_id": attachment_env["plain"],
+    }, headers=h)
+    assert follow_up.status_code == 200 and "event: done" in follow_up.text
+    system_text = "\n".join(
+        str(message.get("content") or "") for message in captured[0]["messages"]
+        if message.get("role") == "system"
+    )
+    assert "fork 后重新压缩摘要" in system_text
+
+
+def test_conversation_delete_commit_failure_keeps_attachment_file(
+    client, attachment_env, monkeypatch
+):
+    """R3：删除会话时 commit 失败，附件记录与磁盘文件必须一起回滚、仍可读取。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(
+        client, h, "提交失败保护.txt", "提交失败时不能提前删文件。".encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    aid = uploaded.json()["data"]["id"]
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "请读取附件", "model_id": attachment_env["plain"], "attachment_ids": [aid],
+    }, headers=h)
+    assert response.status_code == 200 and "event: done" in response.text
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, aid)
+        assert row is not None
+        storage_path = attachment_env["root"] / row.storage_path
+    finally:
+        db.close()
+    assert storage_path.is_file()
+
+    original_commit = Session.commit
+
+    def failing_commit(_self):
+        """强制最后一次提交失败，模拟审计写入或数据库提交异常。"""
+        raise RuntimeError("forced commit failure")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    try:
+        with pytest.raises(RuntimeError):
+            client.delete(f"{GENERAL}/sessions/{attachment_env['sid']}", headers=h)
+    finally:
+        monkeypatch.setattr(Session, "commit", original_commit)
+    assert storage_path.is_file()
+    db = _db(client)
+    try:
+        assert db.get(ChatAttachment, aid) is not None
+    finally:
+        db.close()
+
+    deleted = client.delete(f"{GENERAL}/sessions/{attachment_env['sid']}", headers=h)
+    assert deleted.status_code == 200, deleted.text
+    assert not storage_path.exists()
+
+
+def test_admin_delete_user_removes_attachment_rows_chunks_groups_and_files(
+    client, seeded_admin
+):
+    """R5：管理员删除用户后附件/分片/会话分组无残留，原图/压缩副本文件也被清理。"""
+    admin_h = _login(client, "admin", seeded_admin["password"])
+    username = "att_user_delete"
+    created = client.post("/api/v1/admin/users", json={
+        "username": username, "display_name": "附件删除测试", "employee_no": "ATT-DEL-1",
+        "password": "Init@12345",
+    }, headers=admin_h)
+    assert created.status_code == 200, created.text
+    user_id = created.json()["data"]["user"]["id"]
+    user_h = _login(client, username, "Init@12345")
+    uploaded = _upload(
+        client, user_h, "待删除用户附件.txt", "用户删除后附件不应残留。".encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    aid = uploaded.json()["data"]["id"]
+    group = client.post(f"{GENERAL}/groups", json={"name": "待删除分组"}, headers=user_h)
+    assert group.status_code == 200, group.text
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, aid)
+        assert row is not None
+        storage_path = attachment_service._upload_root() / row.storage_path
+        assert db.execute(select(ChatAttachmentChunk).where(
+            ChatAttachmentChunk.attachment_id == aid
+        )).scalars().all()
+    finally:
+        db.close()
+    assert storage_path.is_file()
+    deleted = client.delete(f"/api/v1/admin/users/{user_id}", headers=admin_h)
+    assert deleted.status_code == 200, deleted.text
+    db = _db(client)
+    try:
+        assert db.get(User, user_id) is None
+        assert db.query(ChatAttachment).filter_by(user_id=user_id).count() == 0
+        assert db.query(ChatAttachmentChunk).filter_by(attachment_id=aid).count() == 0
+        assert db.query(ConversationGroup).filter_by(user_id=user_id).count() == 0
+    finally:
+        db.close()
+    assert not storage_path.exists()
+
+
+def test_outline_returns_empty_for_image_and_legacy_attachment_without_chunks(
+    client, attachment_env
+):
+    """R6：图片/0016 之前无分片旧附件打开目录不得 500，应返回空目录。"""
+    h = attachment_env["headers"]
+    uploaded_image = _upload(client, h, "无分片图片.png", TINY_PNG, "image/png")
+    assert uploaded_image.status_code == 200, uploaded_image.text
+    image_id = uploaded_image.json()["data"]["id"]
+    image_outline = client.get(f"{ATTACHMENTS}/{image_id}/outline", headers=h)
+    assert image_outline.status_code == 200, image_outline.text
+    assert image_outline.json()["data"]["chunks"] == []
+    assert image_outline.json()["data"]["sections"] == []
+    assert image_outline.json()["data"]["pages"] == []
+
+    uploaded_text = _upload(
+        client, h, "旧无分片文档.txt", "这是一份没有分片的旧附件内容。".encode("utf-8"), "text/plain"
+    )
+    assert uploaded_text.status_code == 200, uploaded_text.text
+    text_id = uploaded_text.json()["data"]["id"]
+    db = _db(client)
+    try:
+        db.query(ChatAttachmentChunk).filter_by(attachment_id=text_id).delete(
+            synchronize_session=False
+        )
+        db.commit()
+    finally:
+        db.close()
+    legacy_outline = client.get(f"{ATTACHMENTS}/{text_id}/outline", headers=h)
+    assert legacy_outline.status_code == 200, legacy_outline.text
+    assert legacy_outline.json()["data"]["chunks"] == []
+    assert legacy_outline.json()["data"]["sections"] == []

@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "assistants", "assistant_kb_bindings", "conversations", "messages",
     "conversation_summaries", "message_references", "system_notices",
     "friend_requests", "friendships", "user_blocks", "conversation_groups",
+    "chat_attachments", "chat_attachment_chunks",
 }
 results: list[tuple[str, bool, str]] = []
 
@@ -48,8 +49,8 @@ def main() -> int:
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
         check(
-            "迁移版本 0014_general_session_workspace",
-            ver == "0014_general_session_workspace", f"version={ver}",
+            "迁移版本 0017_attachment_outline_usage",
+            ver == "0017_attachment_outline_usage", f"version={ver}",
         )
 
         tables = set(inspect(conn).get_table_names())
@@ -96,6 +97,65 @@ def main() -> int:
             "select count(*) from user_settings where default_landing_page = 'portal'"
         )).scalar()
         check("存量 portal 已迁移为 chat", portal_count == 0, f"portal={portal_count}")
+
+        att_cols = {c["name"]: c for c in insp.get_columns("chat_attachments")}
+        att_required = {
+            "id", "user_id", "conversation_id", "message_id", "filename", "mime_type",
+            "kind", "size", "sort_order", "storage_path", "extracted_text",
+            "summary", "chunk_count", "model_storage_path", "created_at",
+        }
+        check(
+            "chat_attachments 列齐全",
+            att_required <= set(att_cols),
+            f"missing={sorted(att_required - set(att_cols)) or '无'}",
+        )
+        check(
+            "chat_attachments.chunk_count 默认 0",
+            "0" in str(att_cols.get("chunk_count", {}).get("default", "")),
+            str(att_cols.get("chunk_count", {}).get("default")),
+        )
+        att_fks = {
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
+            for fk in insp.get_foreign_keys("chat_attachments")
+        }
+        check(
+            "chat_attachments 用户/会话/消息外键 CASCADE",
+            all((cols, table, "CASCADE") in att_fks for cols, table in (
+                (("user_id",), "users"), (("conversation_id",), "conversations"),
+                (("message_id",), "messages"),
+            )),
+            str(sorted(att_fks)),
+        )
+        chunk_cols = {c["name"]: c for c in insp.get_columns("chat_attachment_chunks")}
+        chunk_required = {
+            "id", "attachment_id", "chunk_index", "content", "token_count",
+            "page_no", "section_title", "created_at",
+        }
+        check(
+            "chat_attachment_chunks 列齐全",
+            chunk_required <= set(chunk_cols),
+            f"missing={sorted(chunk_required - set(chunk_cols)) or '无'}",
+        )
+        check(
+            "chat_attachment_chunks.section_title 默认空串",
+            "''" in str(chunk_cols.get("section_title", {}).get("default", "")),
+            str(chunk_cols.get("section_title", {}).get("default")),
+        )
+        chunk_fks = {
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
+            for fk in insp.get_foreign_keys("chat_attachment_chunks")
+        }
+        check(
+            "chat_attachment_chunks 附件外键 CASCADE",
+            (("attachment_id",), "chat_attachments", "CASCADE") in chunk_fks,
+            str(sorted(chunk_fks)),
+        )
+        msg_cols = {c["name"]: c for c in insp.get_columns("messages")}
+        check(
+            "messages 含 attachment_context 可空列",
+            "attachment_context" in msg_cols and msg_cols["attachment_context"].get("nullable") is True,
+            str(msg_cols.get("attachment_context", {})),
+        )
 
     # 事务内写后回滚：验证写权限、UUID/时间戳/文本 JSON 列
     conn = engine.connect()

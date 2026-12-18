@@ -41,25 +41,40 @@ def _pg_current_revision(engine) -> str | None:
 
 
 def test_pg_migration_and_types(pg_engine):
-    """迁移到 0014：校验版本、新表/列/约束、landing 数据迁移与关键列类型。
+    """迁移到当前 head：校验版本、新表/列/约束、landing 数据迁移与关键列类型。
 
-    先停在 0013 写入 portal/studio 存量偏好，再升 0014 验证 portal→chat；
-    若同一测试库上次已到 0014，先降回 0013，保证可重复执行。
+    先停在 0013 写入 portal/studio 存量偏好，再升到 head 验证 portal→chat；
+    若同一测试库上次已在更高版本，按迁移链降回 0013，保证可重复执行。
     """
     from pathlib import Path
 
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
     server_root = Path(__file__).resolve().parents[1]
     cfg = Config(str(server_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(server_root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", PG_TEST_URL)
+    script = ScriptDirectory.from_config(cfg)
+    expected_head = script.get_current_head()
     current = _pg_current_revision(pg_engine)
-    if current == "0014_general_session_workspace":
-        command.downgrade(cfg, "0013_collab_user_blocks")
-    elif current != "0013_collab_user_blocks":
+    if current is None:
         command.upgrade(cfg, "0013_collab_user_blocks")
+    elif current != "0013_collab_user_blocks":
+        # 当前 revision 是否已经经过 0013；经过则降级，早期版本则升级到 0013。
+        rev = script.get_revision(current)
+        passed_0013 = False
+        while rev is not None:
+            if rev.revision == "0013_collab_user_blocks":
+                passed_0013 = True
+                break
+            down = rev.down_revision
+            rev = script.get_revision(down) if isinstance(down, str) else None
+        if passed_0013:
+            command.downgrade(cfg, "0013_collab_user_blocks")
+        else:
+            command.upgrade(cfg, "0013_collab_user_blocks")
 
     # 在 0013 写入存量偏好：portal 应被迁成 chat，studio 保持不变。
     legacy_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
@@ -82,7 +97,7 @@ def test_pg_migration_and_types(pg_engine):
         assert conn.execute(text("show timezone")).scalar().upper() == "UTC"
         assert conn.execute(
             text("select version_num from alembic_version")
-        ).scalar() == "0014_general_session_workspace"
+        ).scalar() == expected_head
 
         insp = inspect(conn)
         cols = {c["name"]: c for c in insp.get_columns("document_chunks")}
@@ -120,6 +135,38 @@ def test_pg_migration_and_types(pg_engine):
         assert group_fks[0]["options"].get("ondelete") == "SET NULL"
         landing_cols = {c["name"]: c for c in insp.get_columns("user_settings")}
         assert "chat" in str(landing_cols["default_landing_page"]["default"]).lower()
+
+        # 0015–0017：附件、分片、摘要/压缩副本、章节标题与消息阅读记录。
+        tables = set(insp.get_table_names())
+        assert {"chat_attachments", "chat_attachment_chunks"} <= tables
+        att_cols = {c["name"]: c for c in insp.get_columns("chat_attachments")}
+        assert {
+            "id", "user_id", "conversation_id", "message_id", "filename", "mime_type",
+            "kind", "size", "sort_order", "storage_path", "extracted_text",
+            "summary", "chunk_count", "model_storage_path", "created_at",
+        } <= set(att_cols)
+        assert "0" in str(att_cols["chunk_count"]["default"])
+        att_fks = {
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
+            for fk in insp.get_foreign_keys("chat_attachments")
+        }
+        assert (("user_id",), "users", "CASCADE") in att_fks
+        assert (("conversation_id",), "conversations", "CASCADE") in att_fks
+        assert (("message_id",), "messages", "CASCADE") in att_fks
+        chunk_cols = {c["name"]: c for c in insp.get_columns("chat_attachment_chunks")}
+        assert {
+            "id", "attachment_id", "chunk_index", "content", "token_count",
+            "page_no", "section_title", "created_at",
+        } <= set(chunk_cols)
+        assert "''" in str(chunk_cols["section_title"]["default"])
+        chunk_fks = {
+            (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
+            for fk in insp.get_foreign_keys("chat_attachment_chunks")
+        }
+        assert (("attachment_id",), "chat_attachments", "CASCADE") in chunk_fks
+        message_cols = {c["name"]: c for c in insp.get_columns("messages")}
+        assert "attachment_context" in message_cols
+        assert message_cols["attachment_context"]["nullable"] is True
 
     # 存量数据迁移结果：portal→chat，studio 保留。
     with pg_engine.connect() as conn:

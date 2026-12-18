@@ -43,10 +43,11 @@ def session_out(db: Session, conversation: Conversation) -> dict:
     return data
 
 
-def delete_session(db: Session, conversation: Conversation) -> None:
+def delete_session(db: Session, conversation: Conversation) -> set[str]:
     """删除会话及其消息、引用与摘要（显式清理，不依赖方言级联）。
 
-    调用方负责写审计与 commit；这里只做数据清理。
+    调用方负责写审计与 commit；这里只做数据清理，并返回提交成功后待清理的
+    候选附件文件路径（不能在 commit 前删文件）。
     引用表带 snippet 正文，必须先删，避免达梦不级联时残留。
     """
     session_id = conversation.id
@@ -58,7 +59,8 @@ def delete_session(db: Session, conversation: Conversation) -> None:
             MessageReference.message_id.in_(msg_ids)
         ).delete(synchronize_session=False)
     # 附件记录随会话清理；共享同一存储文件的续写副本仍在引用时保留磁盘文件。
-    attachment_service.delete_conversation_attachments(db, session_id)
+    attachment_paths = attachment_service.delete_conversation_attachments(db, session_id)
     db.query(Message).filter_by(conversation_id=session_id).delete(synchronize_session=False)
     db.query(ConversationSummary).filter_by(conversation_id=session_id).delete(synchronize_session=False)
     db.delete(conversation)
+    return attachment_paths

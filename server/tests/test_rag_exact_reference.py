@@ -5,7 +5,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models import Document, DocumentChunk, GeneralKbCategory, KnowledgeBase, User
 from app.services import general_knowledge_service as gks
-from app.services import retrieval_service
+from app.services import query_rewrite, retrieval_service
 from app.services.vector_store import SearchHit
 
 SYSTEM_ID = "00000000-0000-0000-0000-000000000001"
@@ -225,3 +225,69 @@ def test_retrieval_search_endpoint_prefers_exact_article(client, seeded_admin, m
     assert hits and hits[0]["score_kind"] == "exact"
     assert "当事人可以解除合同" in hits[0]["content"]
     assert 0 <= hits[0]["score"] <= 1
+
+
+def test_exact_article_only_matches_headings_and_breaks_ties_by_chunk_order(client):
+    """R8：正文交叉引用不算命中，同分按文档/chunk 顺序稳定保留首个标题块。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "条文标题边界库")
+        _add_doc(db, kb, "其他法律.pdf", ["依照本法第五百七十七条规定处理。"])
+        _add_doc(db, kb, "中华人民共和国民法典.pdf", [
+            "第五百七十七条 当事人可以解除合同。",
+            "第五百七十七条 同一标题的下一个块。",
+        ])
+        hits = retrieval_service._exact_article_hits(
+            db, kb.id, query_rewrite.rewrite("第五百七十七条"), limit=1,
+        )
+    finally:
+        db.close()
+        gen.close()
+    assert len(hits) == 1
+    assert "当事人可以解除合同" in hits[0].content
+    assert "依照本法" not in hits[0].content
+
+
+def test_exact_article_suffix_does_not_match_base_article(client):
+    """R7：查“第577条之一”不能同时命中“第577条”或反向串条。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "条文之一库")
+        _add_doc(db, kb, "中华人民共和国民法典.pdf", [
+            "第五百七十七条 合同解除。",
+            "第五百七十七条之一 特别规定。",
+        ])
+        suffix_hits = retrieval_service._exact_article_hits(
+            db, kb.id, query_rewrite.rewrite("第五百七十七条之一"), limit=4,
+        )
+        base_hits = retrieval_service._exact_article_hits(
+            db, kb.id, query_rewrite.rewrite("第五百七十七条"), limit=4,
+        )
+    finally:
+        db.close()
+        gen.close()
+    assert [hit.content for hit in suffix_hits] == ["第五百七十七条之一 特别规定。"]
+    assert [hit.content for hit in base_hits] == ["第五百七十七条 合同解除。"]
+
+
+def test_exact_article_reserves_one_title_block_per_requested_article(client):
+    """R8：limit 截断前优先为每个目标条文保留一个标题块，不被前一条占满。"""
+    gen, db = _session(client)
+    try:
+        kb = _kb(db, "多条文预留库")
+        _add_doc(db, kb, "中华人民共和国民法典.pdf", [
+            "第五百七十七条 合同解除。",
+            "第五百七十七条 重复的第一个标题块之后的第二个块。",
+            "第五百七十八条 合同终止。",
+        ])
+        hits = retrieval_service._exact_article_hits(
+            db, kb.id, query_rewrite.rewrite("第五百七十七条和第五百七十八条"), limit=2,
+        )
+    finally:
+        db.close()
+        gen.close()
+    assert len(hits) == 2
+    assert {hit.content for hit in hits} == {
+        "第五百七十七条 合同解除。",
+        "第五百七十八条 合同终止。",
+    }
