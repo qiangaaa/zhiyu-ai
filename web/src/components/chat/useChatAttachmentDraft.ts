@@ -14,7 +14,7 @@ export function useChatAttachmentDraft() {
   /** 草稿生命周期代号：clear（切应用/新建/发送）后，在途上传结果必须丢弃。 */
   const generationRef = useRef(0);
 
-  /** 选择/粘贴/拖入的文件逐个上传，成功后按选择顺序追加到草稿。 */
+  /** 选择/粘贴的文件逐个上传，成功后按选择顺序追加到草稿；聊天页未绑定拖放入口。 */
   const addFiles = useCallback(async (incoming: FileList | File[]) => {
     const files = Array.from(incoming);
     if (files.length === 0) return;

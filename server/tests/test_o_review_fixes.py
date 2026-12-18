@@ -14,7 +14,7 @@ from app.models import (
     KnowledgeBase,
     Message,
 )
-from app.services import attachment_service, chat_service, document_service
+from app.services import attachment_full_read, attachment_service, chat_service, document_service
 
 
 def _db(client):
@@ -169,8 +169,8 @@ def test_o18_full_read_caps_batches_without_losing_next_batch_first_chunk(
         ]
         db.add_all([conversation, attachment, *chunks])
         db.commit()
-        monkeypatch.setattr(attachment_service, "FULL_READ_BATCH_TOKENS", 1)
-        monkeypatch.setattr(attachment_service, "FULL_READ_MAX_BATCHES", 3)
+        monkeypatch.setattr(attachment_full_read, "FULL_READ_BATCH_TOKENS", 1)
+        monkeypatch.setattr(attachment_full_read, "FULL_READ_MAX_BATCHES", 3)
         row = db.get(ChatAttachment, "o18-att")
         batches = attachment_service.full_read_batches(db, [row])
         usage = attachment_service.full_read_usage(db, [row], "o18-conv")

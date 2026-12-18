@@ -81,6 +81,23 @@ class Settings(BaseSettings):
     # P1：上传文件存放在 <项目>/app-data/uploads，由
     # 本文件位置推导，避免默认路径写死盘符。
     upload_dir: str = str(Path(__file__).resolve().parents[3] / "app-data" / "uploads")
+    # 对话附件：预算/分片窗口/图片压缩/通读批次由部署环境按模型窗口与成本调整；
+    # 默认值保持既有行为不变。attachment_limits.py 在启动时读取这些配置。
+    attachment_max_bytes: int = 20 * 1024 * 1024
+    attachment_max_files_per_message: int = 5
+    attachment_max_extracted_chars: int = 12000
+    attachment_max_context_chars: int = 24000
+    attachment_pending_ttl_hours: int = 24
+    attachment_max_indexed_chars: int = 200000
+    attachment_chunk_chars: int = 900
+    attachment_chunk_overlap: int = 120
+    attachment_max_chunks: int = 240
+    attachment_context_budget_tokens: int = 12000
+    attachment_history_summary_chars: int = 400
+    attachment_full_read_batch_tokens: int = 6000
+    attachment_full_read_max_batches: int = 20
+    attachment_image_model_max_side: int = 1568
+    attachment_image_model_target_bytes: int = 1500000
     # 未配置真实嵌入端点时使用确定性的
     # 假向量提供者，便于离线跑通全链路。生产环境严禁开启。
     embedding_fallback: bool = True

@@ -1,0 +1,20 @@
+"""对话附件可配置默认值：从 Settings 读取，环境变量可覆盖（默认值保持既有行为）。"""
+from datetime import timedelta
+
+from app.core.config import settings
+
+MAX_ATTACHMENT_BYTES = settings.attachment_max_bytes
+MAX_FILES_PER_MESSAGE = settings.attachment_max_files_per_message
+MAX_EXTRACTED_CHARS = settings.attachment_max_extracted_chars
+MAX_CONTEXT_CHARS = settings.attachment_max_context_chars
+PENDING_TTL = timedelta(hours=settings.attachment_pending_ttl_hours)
+MAX_INDEXED_CHARS = settings.attachment_max_indexed_chars
+CHUNK_CHARS = settings.attachment_chunk_chars
+CHUNK_OVERLAP = settings.attachment_chunk_overlap
+MAX_ATTACHMENT_CHUNKS = settings.attachment_max_chunks
+ATTACHMENT_CONTEXT_BUDGET_TOKENS = settings.attachment_context_budget_tokens
+HISTORY_SUMMARY_CHARS = settings.attachment_history_summary_chars
+FULL_READ_BATCH_TOKENS = settings.attachment_full_read_batch_tokens
+FULL_READ_MAX_BATCHES = settings.attachment_full_read_max_batches
+IMAGE_MODEL_MAX_SIDE = settings.attachment_image_model_max_side
+IMAGE_MODEL_TARGET_BYTES = settings.attachment_image_model_target_bytes

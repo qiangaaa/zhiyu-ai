@@ -13,6 +13,14 @@ import { useNavigate, useParams } from "react-router-dom";
 import { MarkdownText } from "@/components/common/MarkdownText";
 import { AttachmentDocumentDialog } from "@/components/chat/AttachmentReader";
 import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
+import {
+  dropTrailingFailedUserMessages,
+  failedTurnOptions,
+  resolvePendingTurn,
+  retryTurnOptions,
+  type AttachmentTurnOptions,
+  type SendTurnOptions,
+} from "@/components/chat/chatTurnState";
 import { useChatAttachmentDraft } from "@/components/chat/useChatAttachmentDraft";
 import { useAttachmentReader } from "@/components/chat/useAttachmentReader";
 import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
@@ -39,12 +47,6 @@ const MENU_WIDTH = 136;
 const MENU_HEIGHT = 84;
 
 type SessionGroupKey = "today" | "yesterday" | "earlier";
-
-/** 一轮发送的附件范围快照，用于失败后跨会话切换仍可原样重试。 */
-type StudioAttachmentTurnOptions = {
-  selection?: Record<string, number[]>;
-  continueIds?: string[];
-};
 
 interface SessionGroup {
   key: SessionGroupKey;
@@ -228,7 +230,7 @@ export function AppChatPage() {
   /** 按会话保存失败时的附件，重试同一问题时继续使用这些附件。 */
   const failedAttachmentsRef = useRef<Record<string, ChatAttachment[]>>({});
   /** 按会话保存失败时的手动选片/继续读取选项，切回会话后重试不丢范围。 */
-  const failedTurnOptionsRef = useRef<Record<string, StudioAttachmentTurnOptions>>({});
+  const failedTurnOptionsRef = useRef<Record<string, AttachmentTurnOptions>>({});
   // 消息请求序号；快速切换会话时只接受最后一次响应。
   const messagesReqRef = useRef(0);
   // 初始加载序号；路由切换或重复加载时丢弃过期响应。
@@ -561,19 +563,10 @@ export function AppChatPage() {
   const send = async (
     raw?: string,
     retryAttachments?: ChatAttachment[],
-    turnOptions?: { attachments?: ChatAttachment[]; selection?: Record<string, number[]>; continueIds?: string[] },
+    turnOptions?: SendTurnOptions,
   ) => {
-    const usingRetryAttachments = retryAttachments !== undefined || turnOptions?.attachments !== undefined;
-    const pendingAttachments = turnOptions?.attachments ?? retryAttachments ?? attachments;
-    const continueIds = (turnOptions?.continueIds ?? []).filter((id) => (
-      pendingAttachments.some((item) => item.id === id)
-    ));
-    const pendingSelection = turnOptions?.selection ?? Object.fromEntries(
-      Object.entries(attachmentSelections).filter(([id, indices]) => (
-        indices.length > 0 && !continueIds.includes(id)
-        && pendingAttachments.some((item) => item.id === id)
-      )),
-    );
+    const { usingRetryAttachments, pendingAttachments, continueIds, pendingSelection } =
+      resolvePendingTurn(attachments, retryAttachments, turnOptions, attachmentSelections);
     const usingDraft = raw === undefined;
     const trimmed = (raw ?? draft).trim();
     // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
@@ -670,7 +663,7 @@ export function AppChatPage() {
             toast(event.data.message);
             failedRef.current[sessionId] = content;
             failedAttachmentsRef.current[sessionId] = pendingAttachments;
-            failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
+            failedTurnOptionsRef.current[sessionId] = failedTurnOptions(pendingSelection, continueIds);
             // 失败时清掉半截流式内容，改由失败气泡提供重试，避免误以为回答已完成。
             textRef.current = "";
             reasoningRef.current = "";
@@ -727,7 +720,7 @@ export function AppChatPage() {
           toast(message);
           failedRef.current[sessionId] = content;
           failedAttachmentsRef.current[sessionId] = pendingAttachments;
-          failedTurnOptionsRef.current[sessionId] = { selection: pendingSelection, continueIds };
+          failedTurnOptionsRef.current[sessionId] = failedTurnOptions(pendingSelection, continueIds);
           textRef.current = "";
           reasoningRef.current = "";
           refsRef.current = [];
@@ -746,20 +739,11 @@ export function AppChatPage() {
   /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免出现两条相同问题（C4）。 */
   const retry = () => {
     if (!failed || streaming) return;
-    // 切回会话后消息可能来自服务端（真实用户消息 ID）；移除末尾同内容 user
-    // 消息既去重临时消息也去重真实失败消息，重试时只保留一份提问。
-    setMessages((prev) => {
-      let end = prev.length;
-      while (end > 0 && prev[end - 1].role === "user" && prev[end - 1].content === failed) end -= 1;
-      return prev.slice(0, end);
-    });
+    setMessages((prev) => dropTrailingFailedUserMessages(prev, failed));
     const sessionId = visibleSessionIdRef.current;
     const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
     const options = sessionId ? failedTurnOptionsRef.current[sessionId] : undefined;
-    void send(failed, retryAttachments, options ? {
-      selection: options.selection,
-      continueIds: options.continueIds,
-    } : undefined);
+    void send(failed, retryAttachments, retryTurnOptions(options));
   };
 
   /** 应用目录中的选择：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */
