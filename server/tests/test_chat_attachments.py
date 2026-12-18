@@ -10,10 +10,12 @@ from app.core.security import hash_password
 from app.core.context_budget import (
     CONTEXT_WINDOW_TOKENS,
     SAFETY_MARGIN_TOKENS,
+    estimate_tokens,
     estimate_messages_tokens,
 )
 from app.adapters.base import UpstreamError
 from app.models import ChatAttachment, ChatAttachmentChunk, User, UserSettings, Workspace
+from app.services import attachment_service
 
 ATTACHMENTS = "/api/v1/attachments"
 GENERAL = "/api/v1/general"
@@ -314,6 +316,11 @@ def test_large_document_is_chunked_retrieved_within_budget_and_history_uses_summ
     assert "RETURNCODE-XZ991" in payload_text
     assert "TAILMARK-XZ777" not in payload_text
     assert "未全量注入" in payload_text
+    # 内部知识库在本机可能命中“售后制度”，系统提示必须明确本轮附件优先，避免模型只引用内部资料。
+    assert any(
+        "优先依据用户上传的附件" in str(message.get("content") or "")
+        for message in payload["messages"] if message.get("role") == "system"
+    )
     # 调用前的硬预算必须保证 输入 + 输出 + 安全余量 <= 64k 窗口。
     total = estimate_messages_tokens(payload["messages"]) + payload["max_tokens"] + SAFETY_MARGIN_TOKENS
     assert total <= CONTEXT_WINDOW_TOKENS, (total, CONTEXT_WINDOW_TOKENS)
@@ -456,3 +463,37 @@ def test_image_related_upstream_error_becomes_friendly_message_and_keeps_attachm
     assert "image_url is not supported" in response.text
     messages = client.get(f"{GENERAL}/sessions/{attachment_env['sid']}/messages", headers=h).json()["data"]
     assert len(messages) == 1 and messages[0]["attachments"][0]["id"] == attachment["id"]
+
+
+def test_late_relevant_chunk_is_not_crowded_out_by_leading_generic_chunks(
+    client, attachment_env
+):
+    """长文档中后段唯一命中不能被前面大量低分片段 + 片段标题开销挤出预算。"""
+    h = attachment_env["headers"]
+    parts = []
+    for index in range(470):
+        parts.append(
+            f"第{index + 1}节 通用售后条款说明：所有商品均按签收时间计算售后期，退换货请保持包装完好。"
+            + "普通条款正文，请以门店公示为准。" * 12
+        )
+    parts[234] += "\n特殊检索词 RETURNCODE-XZ991：定制商品可以在签收后七天内申请退货。"
+    uploaded = _upload(
+        client, h, "超大制度汇编.txt", "\n\n".join(parts).encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    attachment = uploaded.json()["data"]
+    assert attachment["chunk_count"] > 100
+
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, attachment["id"])
+        assert row is not None
+        context = attachment_service.build_current_context(
+            db, "RETURNCODE-XZ991 是什么？", [row], 12000
+        )
+        assert "RETURNCODE-XZ991" in context
+        assert "定制商品可以在签收后七天内申请退货" in context
+        assert "未全量注入" in context
+        assert estimate_tokens(context) <= 12000
+    finally:
+        db.close()

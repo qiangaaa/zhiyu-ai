@@ -516,7 +516,9 @@ def _select_relevant_chunks(
     selected: list[ChatAttachmentChunk] = []
     used = 0
     for chunk in ranked:
-        cost = chunk.token_count or estimate_tokens(chunk.content)
+        # 预留“〔片段 n/总数〕”标题的 token，避免选片时刚好塞满、按原文顺序
+        # 输出时后面的高分片段反而因标题开销被丢弃（长文档唯一命中被前文挤出）。
+        cost = (chunk.token_count or estimate_tokens(chunk.content)) + 24
         if used + cost > budget_tokens:
             continue
         selected.append(chunk)

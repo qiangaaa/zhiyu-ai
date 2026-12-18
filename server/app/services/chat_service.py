@@ -52,6 +52,11 @@ FULL_READ_SYSTEM_PROMPT = """你在逐批通读用户上传的文档，并维护
 请把已有摘要与新片段合并成一份不超过 1200 字的结构化摘要，保留：文档主题、关键事实、数字、日期、条款编号、条目列表、章节/片段出处。
 不要编造片段中没有的信息；如果新片段与前文有冲突，请保留冲突并标注。只输出更新后的摘要。"""
 
+ATTACHMENT_PRIORITY_SYSTEM_PROMPT = """本轮用户上传了附件，附件内容在用户消息的【用户上传的附件】部分提供。
+回答本轮问题时必须优先依据用户上传的附件；单位内部知识片段只能作为补充，不能覆盖附件中的明确内容。
+即使内部资料没有提到某个关键词，也必须先检查附件片段，不得仅因内部资料未覆盖就声称附件没有相关内容。
+如果内部资料与附件不一致，以用户本轮上传的附件为准，并说明依据来自上传附件。"""
+
 
 def _attachment_context_budget(
     messages: list[dict], user_input: str, attachments: list[ChatAttachment] | None,
@@ -293,6 +298,8 @@ def _build_messages(
             "role": "system",
             "content": f"以下是此前对话的摘要，请据此保持上下文连贯：\n{conversation.summary}",
         })
+    if attachments:
+        messages.append({"role": "system", "content": ATTACHMENT_PRIORITY_SYSTEM_PROMPT})
 
     history = list(db.execute(
         select(Message).where(
@@ -642,6 +649,8 @@ def _build_general_messages(
             "role": "system",
             "content": f"以下是此前对话的摘要，请据此保持上下文连贯：\n{conversation.summary}",
         })
+    if attachments:
+        messages.append({"role": "system", "content": ATTACHMENT_PRIORITY_SYSTEM_PROMPT})
     history = list(db.execute(
         select(Message).where(
             Message.conversation_id == conversation.id
