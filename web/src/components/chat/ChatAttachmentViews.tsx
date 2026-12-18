@@ -115,9 +115,9 @@ export function ChatAttachmentDraftList({
             <span className="chat-attach-file-icon" aria-hidden="true"><Icon name="file" /></span>
           )}
           <span className="chat-attach-copy">
-            <span className="chat-attach-name" title={item.filename}>{item.filename}</span>
+            <span className="chat-attach-name" title={item.summary ? `${item.filename}\n${item.summary}` : item.filename}>{item.filename}</span>
             <span className="chat-attach-meta">
-              {formatBytes(item.size)}{item.kind === "image" ? " · 图片" : item.text_ready ? " · 已读取文本" : ""}
+              {formatBytes(item.size)}{item.kind === "image" ? " · 图片" : item.text_ready ? ` · 已读取文本${item.chunk_count ? ` · ${item.chunk_count} 段` : ""}` : ""}
             </span>
           </span>
           <button

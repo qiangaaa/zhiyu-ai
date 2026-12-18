@@ -112,6 +112,10 @@ export interface ChatAttachment {
   kind: "image" | "file";
   /** 文本类附件是否已成功提取可读正文；图片通常为 false。 */
   text_ready: boolean;
+  /** 后端生成的简短摘要；历史消息只带摘要，不重复注入原文。 */
+  summary?: string;
+  /** 文档分片数量；图片为 0。 */
+  chunk_count?: number;
 }
 
 export interface ChatMessage {

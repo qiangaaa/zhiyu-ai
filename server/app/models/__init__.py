@@ -2,6 +2,7 @@ from app.models.assistant import (
     Assistant,
     AssistantKbBinding,
     ChatAttachment,
+    ChatAttachmentChunk,
     Conversation,
     ConversationGroup,
     ConversationSummary,
@@ -26,5 +27,5 @@ __all__ = [
     "RegistrationInvite", "AppSetting", "SystemNotice",
     "FriendRequest", "Friendship", "UserBlock",
     "Assistant", "AssistantKbBinding", "Conversation", "ConversationGroup", "ConversationSummary",
-    "Message", "MessageReference", "ChatAttachment",
+    "Message", "MessageReference", "ChatAttachment", "ChatAttachmentChunk",
 ]

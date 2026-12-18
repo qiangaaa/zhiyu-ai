@@ -11,6 +11,8 @@ import math
 CONTEXT_WINDOW_TOKENS = 65_536
 # 预留给上游协议开销与估算误差的安全余量。
 SAFETY_MARGIN_TOKENS = 2_048
+# 视觉输入的保守 token 估计（压缩到最长边 1568px 后通常 1k–1.6k，留余量）。
+IMAGE_INPUT_TOKEN_ESTIMATE = 2_048
 
 
 def estimate_tokens(text: str | None) -> int:
@@ -32,6 +34,32 @@ def estimate_tokens(text: str | None) -> int:
             wide_other += 1
     ascii_etc = len(text) - chinese - wide_other
     return math.ceil(chinese / 1.5 + wide_other + ascii_etc / 4)
+
+
+def estimate_message_content_tokens(content: object) -> int:
+    """估算单条消息内容 token，兼容纯文本与 OpenAI 多模态 content list。"""
+    if isinstance(content, str):
+        return estimate_tokens(content)
+    if not isinstance(content, list):
+        return 0
+    total = 0
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text":
+            total += estimate_tokens(str(part.get("text") or ""))
+        elif part.get("type") in {"image_url", "input_image"}:
+            total += IMAGE_INPUT_TOKEN_ESTIMATE
+    return total
+
+
+def estimate_messages_tokens(messages: list[dict]) -> int:
+    """估算完整上游 messages 的输入 token，用于每次调用前的硬预算守卫。"""
+    total = 0
+    # 每条消息的角色/分隔协议也占少量开销，按固定 8 token 计。
+    for message in messages:
+        total += 8 + estimate_message_content_tokens(message.get("content"))
+    return total
 
 
 def fit_history_by_budget(

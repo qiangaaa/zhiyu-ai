@@ -11,9 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.base import UpstreamError
-from app.adapters.openai_compatible import stream_chat
+from app.adapters.openai_compatible import complete, stream_chat
 from app.core.config import settings
-from app.core.context_budget import estimate_tokens, fit_history_by_budget
+from app.core.context_budget import (
+    CONTEXT_WINDOW_TOKENS,
+    IMAGE_INPUT_TOKEN_ESTIMATE,
+    SAFETY_MARGIN_TOKENS,
+    estimate_messages_tokens,
+    estimate_tokens,
+    fit_history_by_budget,
+)
 from app.core.model_params import (
     THINKING_MIN_MAX_TOKENS,
     build_upstream_payload,
@@ -40,6 +47,103 @@ from app.services import attachment_service, general_knowledge_service, retrieva
 from app.services.compact_service import KEEP_RECENT_TURNS
 
 logger = logging.getLogger("zhiyu.chat")
+
+FULL_READ_SYSTEM_PROMPT = """你在逐批通读用户上传的文档，并维护一份滚动摘要。
+请把已有摘要与新片段合并成一份不超过 1200 字的结构化摘要，保留：文档主题、关键事实、数字、日期、条款编号、条目列表、章节/片段出处。
+不要编造片段中没有的信息；如果新片段与前文有冲突，请保留冲突并标注。只输出更新后的摘要。"""
+
+
+def _attachment_context_budget(
+    messages: list[dict], user_input: str, attachments: list[ChatAttachment] | None,
+    max_tokens: int,
+) -> int:
+    """在 system/摘要之后计算本轮附件可分到的 token 预算（至少为历史留少量余量）。"""
+    base_tokens = sum(estimate_tokens(str(message.get("content") or "")) for message in messages)
+    current_tokens = estimate_tokens(user_input)
+    image_tokens = sum(
+        IMAGE_INPUT_TOKEN_ESTIMATE for row in (attachments or []) if row.kind == "image"
+    )
+    input_limit = CONTEXT_WINDOW_TOKENS - SAFETY_MARGIN_TOKENS - max_tokens
+    available = input_limit - base_tokens - current_tokens - image_tokens
+    # 给历史至少留约 1k token 的呼吸空间；附件上下文硬上限 12k token。
+    return max(0, min(attachment_service.ATTACHMENT_CONTEXT_BUDGET_TOKENS, available - 1024))
+
+
+def _enforce_input_budget(messages: list[dict], params) -> None:
+    """调用上游前硬守卫：输入 + 输出 + 安全余量绝不能超过上下文窗口。"""
+    input_tokens = estimate_messages_tokens(messages)
+    allowed_output = CONTEXT_WINDOW_TOKENS - SAFETY_MARGIN_TOKENS - input_tokens
+    if allowed_output < 64:
+        raise BizError(400, "当前对话上下文仍然过长，请压缩历史或减少本次附件内容后重试")
+    if params.max_tokens > allowed_output:
+        params.max_tokens = allowed_output
+        logger.info("上下文硬预算生效：本次输出上限收紧为 %s token", allowed_output)
+
+
+async def _rolling_full_read_summary(
+    db: Session, model: Model, *, base_url: str, api_key: str | None, params,
+    attachments: list[ChatAttachment], query: str,
+) -> str | None:
+    """对长文档分批顺序通读、逐次合并滚动摘要；任何一步失败则回退检索模式。"""
+    batches = attachment_service.full_read_batches(db, attachments)
+    if len(batches) <= 1:
+        return None
+    files = [row.filename for row in attachments if row.kind == "file"]
+    summary = ""
+    for index, batch in enumerate(batches, start=1):
+        local_params = params.model_copy(deep=True)
+        local_params.enable_thinking = False
+        local_params.max_tokens = 1280
+        previous = summary or "（尚无摘要）"
+        prompt = (
+            f"用户的问题：{query}\n"
+            f"这是第 {index}/{len(batches)} 批文档片段。\n"
+            f"已有滚动摘要：\n{previous}\n\n新片段：\n{batch}"
+        )
+        payload = build_upstream_payload(
+            model.model_name,
+            [
+                {"role": "system", "content": FULL_READ_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            local_params, stream=False, thinking_capable=False,
+        )
+        try:
+            updated, _usage = await asyncio.wait_for(
+                complete(base_url, api_key, payload), timeout=60,
+            )
+        except Exception as exc:  # noqa: BLE001 - 通读失败降级为片段检索
+            logger.warning("附件分轮通读失败（%s/%s）：%s", index, len(batches), type(exc).__name__)
+            return None
+        updated = (updated or "").strip()
+        if not updated:
+            logger.warning("附件分轮通读返回空摘要（%s/%s），回退片段检索", index, len(batches))
+            return None
+        summary = updated[:4000]
+    if not summary:
+        return None
+    # 单文件时把滚动摘要写回附件，后续历史上下文直接用简短摘要。
+    if len(files) == 1:
+        target = next(row for row in attachments if row.kind == "file")
+        attachment_service.update_file_summary(db, target.id, summary)
+    header = (
+        f"【通读摘要】以下内容来自对附件（{'、'.join(files)}）按顺序分 {len(batches)} 批滚动通读，"
+        f"完整原文未全量注入：\n"
+    )
+    return header + summary
+
+
+def _friendly_image_error(message: str) -> str:
+    """把图片相关上游错误包装成用户可读提示，同时保留上游原文便于定位。"""
+    text = (message or "").strip()
+    lower = text.lower()
+    hints = ("image", "vision", "multimodal", "content type", "invalid", "400", "422", "图片", "图像", "模态")
+    if any(hint in lower for hint in hints):
+        return (
+            "当前模型未能接收图片输入（可能不支持图片）。请切换支持图片的模型后重试；"
+            f"原问题和附件已保留。上游提示：{text[:240]}"
+        )
+    return text
 
 # 输出被上游按 max_tokens 截断时追加的提示；若回答停在未闭合的代码围栏里，
 # 先补一个围栏结束符，保证提示不会被渲染进代码块。
@@ -159,6 +263,7 @@ def _build_messages(
     refs: list[dict],
     max_tokens: int = 2048,
     attachments: list[ChatAttachment] | None = None,
+    attachment_context_override: str | None = None,
 ) -> list[dict]:
     """拼装上游 messages：系统提示词 + 摘要 + 预算内的最近历史 + 本轮输入。
 
@@ -199,9 +304,21 @@ def _build_messages(
     attachment_rows = attachment_service.rows_by_messages(
         db, [message_id for m in history if (message_id := getattr(m, "id", None))]
     )
-    # 本轮用户文本包含提取出的附件正文，必须计入固定预算，否则长附件会挤爆上下文。
-    current_text = attachment_service.compose_user_text(user_input, attachments or [])
-    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
+    # 本轮附件只按预算放入：小文档全量，大文档按问题检索分片；通读任务用滚动摘要覆盖。
+    attachment_budget = _attachment_context_budget(messages, user_input, attachments, max_tokens)
+    if attachment_context_override is not None:
+        attachment_context = attachment_context_override
+    elif attachments:
+        attachment_context = attachment_service.build_current_context(
+            db, user_input, attachments, attachment_budget
+        )
+    else:
+        attachment_context = ""
+    current_text = attachment_service.compose_prompt_text(user_input, attachment_context)
+    image_tokens = sum(
+        IMAGE_INPUT_TOKEN_ESTIMATE for row in (attachments or []) if row.kind == "image"
+    )
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text) + image_tokens
     # P0：DB 查询是 created_at DESC（最新在前），而 fit_history_by_budget 要求
     # 入参为时间正序（它内部 reversed 从最新往回保留、最后 reverse 回正序）。
     # 直接喂 DESC 会被反转两次 → 顺序错乱且预算不足时留最旧丢最新。
@@ -225,7 +342,7 @@ def _build_messages(
     # 图片附件不预判模型能力，统一以 image_url 图片块发给上游，是否接受由上游决定。
     messages.append({
         "role": "user",
-        "content": attachment_service.compose_user_content(user_input, attachments or []),
+        "content": attachment_service.compose_user_content(user_input, attachments or [], attachment_context),
     })
     return messages
 
@@ -394,6 +511,16 @@ async def _run_stream(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("助手消息落库失败：%s", type(exc).__name__)
 
+    if state.error and attachments and any(row.kind == "image" for row in attachments):
+        state.error = _friendly_image_error(state.error)
+    if not state.error and not preview and state.collected and attachments:
+        # 首次图片回答成功后保存简短文字摘要，后续历史轮只带摘要、不重传图片。
+        try:
+            attachment_service.record_reply_summary(
+                db, [row.id for row in attachments], "".join(state.collected)
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("附件摘要保存失败：%s", type(exc).__name__)
     if state.error:
         yield sse.event("error", {"message": state.error})
         return
@@ -443,11 +570,18 @@ async def stream_reply(
         params.enable_thinking = enable_thinking
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
+    attachment_context_override: str | None = None
+    if attachments and attachment_service.wants_full_read(content):
+        attachment_context_override = await _rolling_full_read_summary(
+            db, model, base_url=base_url, api_key=api_key, params=params,
+            attachments=attachments, query=content,
+        )
     # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。
     messages = _build_messages(
         db, assistant, conversation, content, refs, max_tokens=params.max_tokens,
-        attachments=attachments,
+        attachments=attachments, attachment_context_override=attachment_context_override,
     )
+    _enforce_input_budget(messages, params)
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,
         thinking_capable=supports_thinking(model.params, model.model_name),
@@ -491,6 +625,7 @@ def _build_general_messages(
     db: Session, conversation: Conversation, user_input: str, max_tokens: int = 2048,
     knowledge_system: str | None = None,
     attachments: list[ChatAttachment] | None = None,
+    attachment_context_override: str | None = None,
 ) -> list[dict]:
     """通用对话上下文：内部知识 system + 摘要 + 预算内历史 + 本轮输入。
 
@@ -524,8 +659,20 @@ def _build_general_messages(
         history_items.append({
             "role": message.role, "content": content, "tokens": estimate_tokens(content),
         })
-    current_text = attachment_service.compose_user_text(user_input, attachments or [])
-    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
+    attachment_budget = _attachment_context_budget(messages, user_input, attachments, max_tokens)
+    if attachment_context_override is not None:
+        attachment_context = attachment_context_override
+    elif attachments:
+        attachment_context = attachment_service.build_current_context(
+            db, user_input, attachments, attachment_budget
+        )
+    else:
+        attachment_context = ""
+    current_text = attachment_service.compose_prompt_text(user_input, attachment_context)
+    image_tokens = sum(
+        IMAGE_INPUT_TOKEN_ESTIMATE for row in (attachments or []) if row.kind == "image"
+    )
+    fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text) + image_tokens
     kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
     if len(kept) < len(history_items):
         logger.info(
@@ -536,7 +683,7 @@ def _build_general_messages(
         messages.append({"role": item["role"], "content": item["content"]})
     messages.append({
         "role": "user",
-        "content": attachment_service.compose_user_content(user_input, attachments or []),
+        "content": attachment_service.compose_user_content(user_input, attachments or [], attachment_context),
     })
     return messages
 
@@ -563,6 +710,13 @@ async def stream_reply_general(
     params.enable_thinking = bool(enable_thinking)
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
+    attachment_context_override: str | None = None
+    if attachments and attachment_service.wants_full_read(content):
+        attachment_context_override = await _rolling_full_read_summary(
+            db, model, base_url=provider.base_url,
+            api_key=decrypt_secret(provider.api_key_encrypted), params=params,
+            attachments=attachments, query=content,
+        )
 
     # W3：路由与检索失败不能影响回答，统一吞掉异常按 miss 处理。
     try:
@@ -592,7 +746,9 @@ async def stream_reply_general(
     messages = _build_general_messages(
         db, conversation, content, max_tokens=params.max_tokens,
         knowledge_system=knowledge_system, attachments=attachments,
+        attachment_context_override=attachment_context_override,
     )
+    _enforce_input_budget(messages, params)
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,
         thinking_capable=supports_thinking(model.params, model.model_name),

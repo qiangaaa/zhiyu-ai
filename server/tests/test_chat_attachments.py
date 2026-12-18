@@ -7,7 +7,13 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import hash_password
-from app.models import ChatAttachment, User, UserSettings, Workspace
+from app.core.context_budget import (
+    CONTEXT_WINDOW_TOKENS,
+    SAFETY_MARGIN_TOKENS,
+    estimate_messages_tokens,
+)
+from app.adapters.base import UpstreamError
+from app.models import ChatAttachment, ChatAttachmentChunk, User, UserSettings, Workspace
 
 ATTACHMENTS = "/api/v1/attachments"
 GENERAL = "/api/v1/general"
@@ -255,3 +261,198 @@ def test_fork_copies_attachment_and_keeps_shared_file_when_source_is_deleted(
     still_available = client.get(f"{ATTACHMENTS}/{copied['id']}/content", headers=h)
     assert still_available.status_code == 200
     assert still_available.content == "续写仍需保留的附件内容".encode("utf-8")
+
+
+def _long_document() -> str:
+    """生成超过单个附件 token 预算的长文档，并带两个唯一检索标记。"""
+    parts = []
+    for index in range(90):
+        parts.append(
+            f"第{index + 1}节 通用售后条款说明：所有商品均按签收时间计算售后期，"
+            "退换货请保持包装完好。"
+            + "普通条款正文，请以门店公示为准。" * 12
+        )
+    parts[45] += "\n特殊检索词 RETURNCODE-XZ991：定制商品可以在签收后七天内申请退货。"
+    parts[80] += "\n末尾唯一标记 TAILMARK-XZ777：该条目只在文档末尾出现。"
+    return "\n\n".join(parts)
+
+
+def test_large_document_is_chunked_retrieved_within_budget_and_history_uses_summary(
+    client, attachment_env, monkeypatch
+):
+    """长文档全文不注入，只检索相关片段；总 token 不超窗；第二轮历史只带摘要。"""
+    h = attachment_env["headers"]
+    document = _long_document()
+    uploaded = _upload(
+        client, h, "售后制度汇编.txt", document.encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    attachment = uploaded.json()["data"]
+    assert attachment["chunk_count"] > 10 and attachment["summary"]
+
+    db = _db(client)
+    try:
+        chunks = db.execute(
+            select(ChatAttachmentChunk).where(ChatAttachmentChunk.attachment_id == attachment["id"])
+        ).scalars().all()
+        assert len(chunks) == attachment["chunk_count"]
+        assert [chunk.chunk_index for chunk in chunks] == list(range(len(chunks)))
+    finally:
+        db.close()
+
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "RETURNCODE-XZ991 特殊退货政策是什么？", "model_id": attachment_env["plain"],
+        "attachment_ids": [attachment["id"]],
+    }, headers=h)
+    assert response.status_code == 200 and "event: done" in response.text
+    payload = captured[0]
+    payload_text = payload["messages"][-1]["content"]
+    assert isinstance(payload_text, str)
+    assert "RETURNCODE-XZ991" in payload_text
+    assert "TAILMARK-XZ777" not in payload_text
+    assert "未全量注入" in payload_text
+    # 调用前的硬预算必须保证 输入 + 输出 + 安全余量 <= 64k 窗口。
+    total = estimate_messages_tokens(payload["messages"]) + payload["max_tokens"] + SAFETY_MARGIN_TOKENS
+    assert total <= CONTEXT_WINDOW_TOKENS, (total, CONTEXT_WINDOW_TOKENS)
+
+    captured.clear()
+    follow_up = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "继续说说刚才那份文档", "model_id": attachment_env["plain"],
+    }, headers=h)
+    assert follow_up.status_code == 200 and "event: done" in follow_up.text
+    history_text = "\n".join(
+        str(message.get("content") or "") for message in captured[0]["messages"]
+    )
+    assert "用户此前上传的附件摘要" in history_text
+    assert "定制商品可以在签收后七天内申请退货" not in history_text  # 历史不再注入全文片段
+    assert "售后制度汇编.txt" in history_text
+
+
+def test_full_read_request_rolls_summary_instead_of_dumping_every_chunk(
+    client, attachment_env, monkeypatch
+):
+    """“总结全文”走分批滚动摘要；最终回答只带摘要，不把全部原文再发给模型。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(
+        client, h, "长制度.txt", _long_document().encode("utf-8"), "text/plain"
+    )
+    attachment = uploaded.json()["data"]
+    assert attachment["chunk_count"] > 2
+    rolling_payloads = []
+
+    async def fake_complete(base_url, api_key, payload):
+        rolling_payloads.append(payload)
+        return f"滚动摘要第 {len(rolling_payloads)} 批：已保留关键条款和数字", None
+
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.complete", fake_complete)
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "请帮我总结这份文档的全文", "model_id": attachment_env["plain"],
+        "attachment_ids": [attachment["id"]],
+    }, headers=h)
+    assert response.status_code == 200 and "event: done" in response.text
+    assert len(rolling_payloads) > 1
+    final_text = captured[0]["messages"][-1]["content"]
+    assert isinstance(final_text, str)
+    assert "通读摘要" in final_text and "滚动摘要第" in final_text
+    assert "普通条款正文，请以门店公示为准" not in final_text
+    total = estimate_messages_tokens(captured[0]["messages"]) + captured[0]["max_tokens"] + SAFETY_MARGIN_TOKENS
+    assert total <= CONTEXT_WINDOW_TOKENS
+
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, attachment["id"])
+        assert row is not None and row.summary and "滚动摘要" in row.summary
+    finally:
+        db.close()
+
+
+def test_image_is_compressed_for_model_and_first_answer_becomes_history_summary(
+    client, attachment_env, monkeypatch
+):
+    """大图生成压缩副本供模型使用，原图保留；首次回答后历史仅带简短图片摘要。"""
+    from PIL import Image
+
+    h = attachment_env["headers"]
+    image = Image.effect_noise((2200, 1600), 48).convert("RGB")
+    import io
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    original_bytes = buffer.getvalue()
+    uploaded = _upload(client, h, "大截图.png", original_bytes, "image/png")
+    assert uploaded.status_code == 200, uploaded.text
+    attachment = uploaded.json()["data"]
+
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, attachment["id"])
+        assert row is not None and row.model_storage_path
+        model_path = attachment_env["root"] / row.model_storage_path
+        original_path = attachment_env["root"] / row.storage_path
+        assert model_path.is_file() and original_path.is_file()
+        assert model_path.stat().st_size < original_path.stat().st_size
+        with Image.open(model_path) as compressed:
+            assert compressed.format == "JPEG"
+            assert max(compressed.size) <= 1568
+    finally:
+        db.close()
+
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    first = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "图里蓝色区域写了什么？", "model_id": attachment_env["vision"],
+        "attachment_ids": [attachment["id"]],
+    }, headers=h)
+    assert first.status_code == 200 and "event: done" in first.text
+    assert isinstance(captured[0]["messages"][-1]["content"], list)
+
+    db = _db(client)
+    try:
+        row = db.get(ChatAttachment, attachment["id"])
+        assert row is not None and row.summary and "已读取附件并回答" in row.summary
+    finally:
+        db.close()
+
+    captured.clear()
+    second = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "刚才图片里蓝色区域写了什么？", "model_id": attachment_env["vision"],
+    }, headers=h)
+    assert second.status_code == 200 and "event: done" in second.text
+    all_content = captured[0]["messages"]
+    assert all(isinstance(message.get("content"), str) for message in all_content)
+    joined = "\n".join(str(message.get("content") or "") for message in all_content)
+    assert "用户此前上传的附件摘要" in joined and "已读取附件并回答" in joined
+    assert "data:image" not in joined
+
+
+def test_image_related_upstream_error_becomes_friendly_message_and_keeps_attachment(
+    client, attachment_env, monkeypatch
+):
+    """图片不被上游接受时回传明确中文提示与上游原因，原问题/附件仍保留。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(client, h, "screenshot.png", TINY_PNG, "image/png")
+    attachment = uploaded.json()["data"]
+
+    async def reject_image(base_url, api_key, payload):
+        raise UpstreamError("Error code: 400 - image_url is not supported by this model", 400)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("app.services.chat_service.stream_chat", reject_image)
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "请读图", "model_id": attachment_env["plain"],
+        "attachment_ids": [attachment["id"]],
+    }, headers=h)
+    assert response.status_code == 200
+    assert "event: error" in response.text
+    assert "当前模型未能接收图片输入" in response.text
+    assert "image_url is not supported" in response.text
+    messages = client.get(f"{GENERAL}/sessions/{attachment_env['sid']}/messages", headers=h).json()["data"]
+    assert len(messages) == 1 and messages[0]["attachments"][0]["id"] == attachment["id"]

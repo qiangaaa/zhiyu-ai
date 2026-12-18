@@ -16,3 +16,6 @@ class ChatAttachmentOut(BaseModel):
     kind: Literal["image", "file"]
     # 文本类附件是否成功提取正文；图片不参与提取。
     text_ready: bool = False
+    # 历史摘要与文档分片数（前端仅做展示/提示）。
+    summary: str = ""
+    chunk_count: int = 0

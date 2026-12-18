@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "conversation_summaries",
   "message_references",
   "chat_attachments",
+  "chat_attachment_chunks",
 }
 
 

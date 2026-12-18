@@ -22,6 +22,8 @@ python-docx==1.2.0
 openpyxl==3.1.5
 xlrd==2.0.1
 python-pptx==1.0.2
+# 对话图片压缩副本生成为模型输入（原图保留用于下载）。
+Pillow==11.1.0
 # 旧版 WPS Writer 是 OLE2 Word-binary（非 OOXML）；wps2md 依赖 olefile。
 wps2md==0.3.0
 olefile==0.47

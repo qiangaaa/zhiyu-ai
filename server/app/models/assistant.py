@@ -165,4 +165,25 @@ class ChatAttachment(IdMixin, Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     storage_path: Mapped[str] = mapped_column(String(500))
     extracted_text: Mapped[str | None] = mapped_column(Text)
+    # 文档/图片的简短摘要（历史上下文只带摘要，不重复注入全文或图片二进制）。
+    summary: Mapped[str | None] = mapped_column(Text)
+    # 分片数；旧的未分片附件为 0。
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # 图片压缩后的模型输入副本（原图仍保存在 storage_path 供下载/预览）。
+    model_storage_path: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
+
+
+class ChatAttachmentChunk(IdMixin, Base):
+    """文档附件分片：按顺序保存，按问题匹配后仅把相关片段放入单次模型上下文。"""
+
+    __tablename__ = "chat_attachment_chunks"
+
+    attachment_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_attachments.id", ondelete="CASCADE"), index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    token_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    page_no: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())

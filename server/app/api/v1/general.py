@@ -553,14 +553,21 @@ def fork_session(
         db.add(copied_message)
         # 续写复制附件元数据行并共享同一存储文件；未关联旧消息或旧会话时保留独立行。
         for source_attachment in attachments_by_message.get(message.id, []):
+            copied_attachment_id = new_id()
             db.add(ChatAttachment(
-                id=new_id(), user_id=user.id, conversation_id=new_conversation.id,
+                id=copied_attachment_id, user_id=user.id, conversation_id=new_conversation.id,
                 message_id=copied_message.id, filename=source_attachment.filename,
                 mime_type=source_attachment.mime_type, kind=source_attachment.kind,
                 size=source_attachment.size, sort_order=source_attachment.sort_order,
                 storage_path=source_attachment.storage_path,
                 extracted_text=source_attachment.extracted_text,
+                summary=source_attachment.summary,
+                chunk_count=source_attachment.chunk_count,
+                model_storage_path=source_attachment.model_storage_path,
             ))
+            attachment_service.clone_attachment_chunks(
+                db, source_attachment.id, copied_attachment_id
+            )
         for ref in refs_by_message.get(message.id, []):
             cursor += timedelta(seconds=1)
             db.add(MessageReference(
