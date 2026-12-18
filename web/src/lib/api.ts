@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AuthPayload, ChatAttachment, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AttachmentOutline, AuthPayload, ChatAttachment, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -202,6 +202,8 @@ export const attachmentApi = {
   remove: (id: string) => request<null>(`/attachments/${id}`, { method: "DELETE" }),
   /** 获取受保护附件二进制，调用方负责把 Blob 转成和回收 object URL。 */
   content: (id: string) => requestBlob(`/attachments/${id}/content`),
+  /** 获取文档附件的章节目录、页码分组与片段预览，用于阅读范围选择。 */
+  outline: (id: string) => request<AttachmentOutline>(`/attachments/${id}/outline`),
 };
 
 export interface RegisterPayload {
@@ -316,7 +318,7 @@ export const generalApi = {
     request<{ updated?: number; deleted?: number }>("/general/sessions/batch", { method: "POST", body: JSON.stringify(body) }),
   fork: (sessionId: string) =>
     request<ChatSession>(`/general/sessions/${sessionId}/fork`, { method: "POST" }),
-  chat: (sessionId: string, body: { content: string; model_id: string; enable_thinking: boolean; attachment_ids?: string[] }, signal?: AbortSignal) =>
+  chat: (sessionId: string, body: { content: string; model_id: string; enable_thinking: boolean; attachment_ids?: string[]; attachment_selection?: Record<string, number[]>; attachment_continue?: string[] }, signal?: AbortSignal) =>
     requestStream(`/general/sessions/${sessionId}/chat`, body, signal),
 };
 
@@ -458,6 +460,6 @@ export const sessionApi = {
   patch: (sessionId: string, title: string) =>
     request<ChatSession>(`/sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   remove: (sessionId: string) => request<null>(`/sessions/${sessionId}`, { method: "DELETE" }),
-  chat: (sessionId: string, body: { content: string; enable_thinking?: boolean; attachment_ids?: string[] }, signal?: AbortSignal) =>
+  chat: (sessionId: string, body: { content: string; enable_thinking?: boolean; attachment_ids?: string[]; attachment_selection?: Record<string, number[]>; attachment_continue?: string[] }, signal?: AbortSignal) =>
     requestStream(`/sessions/${sessionId}/chat`, body, signal),
 };

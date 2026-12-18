@@ -12,8 +12,10 @@ import {
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { AttachmentDocumentDialog } from "@/components/chat/AttachmentReader";
 import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
 import { useChatAttachmentDraft } from "@/components/chat/useChatAttachmentDraft";
+import { useAttachmentReader } from "@/components/chat/useAttachmentReader";
 import { ChatSkyBackdrop } from "@/components/layout/ChatSkyBackdrop";
 import { SessionActivityIndicator } from "@/components/layout/SessionActivityIndicator";
 import { SidebarNotice } from "@/components/layout/SidebarNotice";
@@ -331,9 +333,22 @@ export function ChatPage() {
     items: attachments,
     uploading: attachmentsUploading,
     addFiles: addAttachmentFiles,
+    addExisting: addExistingAttachment,
     remove: removeAttachment,
     clear: clearAttachments,
   } = useChatAttachmentDraft();
+  const {
+    selections: attachmentSelections,
+    setSelection: setAttachmentSelection,
+    forgetSelection,
+    browserAttachment,
+    openDocument: openAttachmentDocument,
+    closeDocument: closeAttachmentDocument,
+  } = useAttachmentReader();
+  const attachmentSelectionCounts = useMemo(
+    () => Object.fromEntries(Object.entries(attachmentSelections).map(([id, indices]) => [id, indices.length])),
+    [attachmentSelections],
+  );
 
   // ── 会话与消息 ───────────────────────────────────────────────
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -1268,9 +1283,22 @@ export function ChatPage() {
    * 发送消息：为空/生成中直接忽略；首次发送自动建会话；随后走 SSE 流式回答。
    * 关键边界：建会话失败时归还输入内容；已开始的流在切换会话后继续写入后台 ref。
    */
-  const send = async (raw?: string, retryAttachments?: ChatAttachment[]): Promise<void> => {
-    const usingRetryAttachments = retryAttachments !== undefined;
-    const pendingAttachments = retryAttachments ?? attachments;
+  const send = async (
+    raw?: string,
+    retryAttachments?: ChatAttachment[],
+    turnOptions?: { attachments?: ChatAttachment[]; continueIds?: string[] },
+  ): Promise<void> => {
+    const usingRetryAttachments = retryAttachments !== undefined || turnOptions?.attachments !== undefined;
+    const pendingAttachments = turnOptions?.attachments ?? retryAttachments ?? attachments;
+    const continueIds = (turnOptions?.continueIds ?? []).filter((id) => (
+      pendingAttachments.some((item) => item.id === id)
+    ));
+    const pendingSelection = Object.fromEntries(
+      Object.entries(attachmentSelections).filter(([id, indices]) => (
+        indices.length > 0 && !continueIds.includes(id)
+        && pendingAttachments.some((item) => item.id === id)
+      )),
+    );
     const trimmed = (raw ?? draft).trim();
     // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
     const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
@@ -1364,6 +1392,8 @@ export function ChatPage() {
           {
             content, model_id: modelId, enable_thinking: thinking,
             attachment_ids: pendingAttachments.map((item) => item.id),
+            attachment_selection: pendingSelection,
+            attachment_continue: continueIds,
           },
           signal,
         ),
@@ -1371,6 +1401,18 @@ export function ChatPage() {
           onEvent: async (event: SseEvent) => {
             if (streamSeqRef.current !== seq) return;
             const visible = () => visibleSessionIdRef.current === sessionId;
+            if (event.type === "attachment_usage") {
+              // 流开始时就把本轮已用/未读片段挂到最后一条用户消息上，回答完成后回读消息仍保留。
+              setMessages((previous) => {
+                let index = previous.length - 1;
+                while (index >= 0 && previous[index].role !== "user") index -= 1;
+                if (index < 0) return previous;
+                const next = [...previous];
+                next[index] = { ...next[index], attachment_context: event.data };
+                return next;
+              });
+              return;
+            }
             if (event.type === "route") {
               routeRef.current = event.data.category;
               if (visible()) setRouteCategory(event.data.category);
@@ -1471,6 +1513,29 @@ export function ChatPage() {
     const sessionId = visibleSessionIdRef.current;
     const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
     void send(failed, retryAttachments);
+  };
+
+  /** 应用目录中的选择：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */
+  const applyAttachmentDocumentSelection = (indices: number[]) => {
+    if (!browserAttachment) return;
+    if (indices.length > 0) {
+      setAttachmentSelection(browserAttachment.id, indices);
+      addExistingAttachment(browserAttachment);
+    } else {
+      forgetSelection(browserAttachment.id);
+    }
+    closeAttachmentDocument();
+  };
+
+  /** 从已发送消息的阅读进度继续读取下一批：只提交该附件并让后端按历史已读选下一批。 */
+  const continueAttachmentReading = (attachment: ChatAttachment) => {
+    if (streaming) {
+      toast("请等待当前回答完成");
+      return;
+    }
+    void send("请继续读取下一批附件内容，并简要说明主要内容。", undefined, {
+      attachments: [attachment], continueIds: [attachment.id],
+    });
   };
 
   return (
@@ -1817,7 +1882,13 @@ export function ChatPage() {
                           return (
                             <div className="gc-msg gc-msg-user" key={message.id}>
                               <div className="gc-user-bubble">
-                                <MessageAttachments attachments={message.attachments} />
+                                <MessageAttachments
+                                  attachments={message.attachments}
+                                  attachmentContext={message.attachment_context}
+                                  onOpenDocument={openAttachmentDocument}
+                                  onContinue={continueAttachmentReading}
+                                  busy={streaming}
+                                />
                                 {message.content}
                               </div>
                             </div>
@@ -1929,7 +2000,9 @@ export function ChatPage() {
                 <ChatAttachmentDraftList
                   items={attachments}
                   uploading={attachmentsUploading}
-                  onRemove={removeAttachment}
+                  onRemove={(id) => { removeAttachment(id); forgetSelection(id); }}
+                  selectionCounts={attachmentSelectionCounts}
+                  onOpenDocument={openAttachmentDocument}
                 />
                 <textarea
                   ref={textareaRef}
@@ -2319,6 +2392,14 @@ export function ChatPage() {
           </div>
         </div>,
         document.body,
+      ) : null}
+      {browserAttachment ? (
+        <AttachmentDocumentDialog
+          attachment={browserAttachment}
+          selection={attachmentSelections[browserAttachment.id]}
+          onApply={applyAttachmentDocumentSelection}
+          onClose={closeAttachmentDocument}
+        />
       ) : null}
     </div>
   );

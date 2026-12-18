@@ -56,5 +56,15 @@ export function useChatAttachmentDraft() {
   /** 发送成功后清空草稿（附件已在后端绑定到用户消息，不需要删除）。 */
   const clear = useCallback(() => setItems([]), []);
 
-  return { items, uploading, addFiles, remove, clear };
+  /** 把已发送消息中的附件重新加入草稿：用于在旧文档上手动选片后继续追问。 */
+  const addExisting = useCallback((attachment: ChatAttachment) => {
+    if (items.some((item) => item.id === attachment.id)) return;
+    if (items.length >= MAX_ATTACHMENTS) {
+      toast(`每条消息最多上传 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
+    setItems((previous) => [...previous, attachment]);
+  }, [items, toast]);
+
+  return { items, uploading, addFiles, addExisting, remove, clear };
 }

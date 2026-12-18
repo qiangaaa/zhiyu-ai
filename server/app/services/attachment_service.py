@@ -10,6 +10,7 @@ import io
 import logging
 import mimetypes
 import re
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.context_budget import estimate_tokens
 from app.core.responses import BizError
-from app.models import ChatAttachment, ChatAttachmentChunk
+from app.models import ChatAttachment, ChatAttachmentChunk, Message
 from app.models.base import new_id
 from app.services import parsing
 
@@ -81,6 +82,27 @@ _FULL_READ_HINTS = (
     "所有内容", "完整总结", "全文总结", "整个文件", "这份文件", "这份文档", "这份规范",
 )
 _SUMMARY_WORDS = ("总结", "概括", "梳理", "摘要", "要点")
+_CHAPTER_LINE_RE = re.compile(
+    r"^第\s*[0-9零一二三四五六七八九十百千]+\s*[章节篇部](?:\s|[:：、.．]|$)"
+)
+
+
+@dataclass
+class AttachmentContextResult:
+    """单轮附件上下文及使用情况；used/unread/total/modes 均按当前附件 ID 索引。"""
+
+    text: str = ""
+    used: dict[str, list[int]] = field(default_factory=dict)
+    unread: dict[str, list[int]] = field(default_factory=dict)
+    total: dict[str, int] = field(default_factory=dict)
+    modes: dict[str, str] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        """转换为可 JSON 保存/SSE 发送的元数据。"""
+        return {
+            "used": self.used, "unread": self.unread,
+            "total": self.total, "modes": self.modes,
+        }
 
 
 def _upload_root() -> Path:
@@ -171,17 +193,35 @@ def _parse_pages(path: Path, filename: str, mime: str) -> tuple[list[SimpleNames
     return pages, truncated, total
 
 
+def _heading_from_line(line: str) -> str:
+    """从一行中识别 Markdown 标题或“第 X 章/节”等标题，返回截短后的标题。"""
+    text = line.strip()
+    if not text:
+        return ""
+    if len(text) <= 200 and re.match(r"^#{1,6}\s+", text):
+        return re.sub(r"^#{1,6}\s+", "", text).strip()[:100]
+    if _CHAPTER_LINE_RE.match(text):
+        return text[:100]
+    return ""
+
+
 def _build_chunks(pages: list[SimpleNamespace], filename: str) -> list[dict[str, Any]]:
-    """把解析出的页面切成有上下文的片段，保留页码与 token 数。"""
+    """把解析出的页面切成有上下文的片段，保留页码、章节标题与 token 数。"""
     raw = parsing.chunk_pages(pages, CHUNK_CHARS, CHUNK_OVERLAP)
     chunks: list[dict[str, Any]] = []
+    current_title = ""
     for index, chunk in enumerate(raw[:MAX_ATTACHMENT_CHUNKS]):
         content = (chunk.content or "").strip()
         if not content:
             continue
+        # 片段可能横跨两个章节；取片段内最后一个标题作为它所属章节，
+        # 这样“只读第 X 节”时能包含该章节的开头片段，不依赖固定字符窗口。
+        headings = [title for line in content.splitlines() if (title := _heading_from_line(line))]
+        if headings:
+            current_title = headings[-1]
         chunks.append({
             "index": index, "content": content, "page_no": chunk.page_no,
-            "tokens": estimate_tokens(content),
+            "tokens": estimate_tokens(content), "section_title": current_title,
         })
     return chunks
 
@@ -291,6 +331,7 @@ async def save_upload(db: Session, user_id: str, upload: UploadFile) -> ChatAtta
                 id=new_id(), attachment_id=attachment_id,
                 chunk_index=chunk["index"], content=chunk["content"],
                 token_count=chunk["tokens"], page_no=chunk["page_no"],
+                section_title=chunk.get("section_title") or "",
             ))
         db.commit()
         db.refresh(row)
@@ -405,20 +446,28 @@ def clone_attachment_chunks(db: Session, source_attachment_id: str, target_attac
             id=new_id(), attachment_id=target_attachment_id,
             chunk_index=chunk.chunk_index, content=chunk.content,
             token_count=chunk.token_count, page_no=chunk.page_no,
+            section_title=chunk.section_title or "",
         ))
 
 
 def bind_to_message(
     db: Session, rows: list[ChatAttachment], message_id: str, conversation_id: str
-) -> None:
-    """把附件绑定到用户消息；重试复用的已绑定附件复制一条共享存储的新记录。"""
+) -> dict[str, str]:
+    """把附件绑定到用户消息，返回旧附件 ID -> 本消息实际附件 ID 的映射。
+
+    重试/继续读取复用的已绑定附件会复制一条共享存储的新记录；调用方需要
+    用返回映射重写 attachment_context 的键，保证阅读进度仍能按实际附件显示。
+    """
+    mapping: dict[str, str] = {}
     for index, row in enumerate(rows):
         if row.message_id == message_id:
             row.sort_order = index
+            mapping[row.id] = row.id
         elif row.message_id is None:
             row.message_id = message_id
             row.conversation_id = conversation_id
             row.sort_order = index
+            mapping[row.id] = row.id
         else:
             clone_id = new_id()
             db.add(ChatAttachment(
@@ -438,6 +487,8 @@ def bind_to_message(
                 model_storage_path=row.model_storage_path,
             ))
             clone_attachment_chunks(db, row.id, clone_id)
+            mapping[row.id] = clone_id
+    return mapping
 
 
 def serialize(row: ChatAttachment) -> dict[str, Any]:
@@ -451,6 +502,78 @@ def serialize(row: ChatAttachment) -> dict[str, Any]:
         "text_ready": bool(row.extracted_text),
         "summary": row.summary or "",
         "chunk_count": row.chunk_count or 0,
+    }
+
+
+def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
+    """返回附件目录/页码/片段预览，供前端选择阅读范围与继续读取。
+
+    只返回片段预览与 token 数，不在这里一次性下发全部正文；实际阅读由
+    用户选择片段索引或“继续读取”按钮交给后端完成。
+    """
+    chunks = list(db.execute(
+        select(ChatAttachmentChunk)
+        .where(ChatAttachmentChunk.attachment_id == row.id)
+        .order_by(ChatAttachmentChunk.chunk_index)
+    ).scalars().all())
+    pages: list[dict[str, Any]] = []
+    for chunk in chunks:
+        if chunk.page_no is not None:
+            if not pages or pages[-1]["page_no"] != chunk.page_no:
+                pages.append({
+                    "page_no": chunk.page_no, "start_index": chunk.chunk_index,
+                    "end_index": chunk.chunk_index, "chunk_count": 1,
+                })
+            else:
+                pages[-1]["end_index"] = chunk.chunk_index
+                pages[-1]["chunk_count"] += 1
+    # 目录从片段正文中识别所有标题行（不只依赖每片最后一个标题），这样
+    # 同一片段里包含多个短章节时，每个章节仍能单独出现在目录里供勾选。
+    headings: list[tuple[str, int, int | None]] = []
+    last_title = ""
+    for chunk in chunks:
+        for line in chunk.content.splitlines():
+            title = _heading_from_line(line)
+            if title and title != last_title:
+                headings.append((title, chunk.chunk_index, chunk.page_no))
+                last_title = title
+    sections: list[dict[str, Any]] = []
+
+    def append_section(title: str, start: int, end: int) -> None:
+        """按起止片段索引生成目录项并汇总页码范围。"""
+        in_range = [chunk for chunk in chunks if start <= chunk.chunk_index <= end]
+        page_values = [chunk.page_no for chunk in in_range if chunk.page_no is not None]
+        sections.append({
+            "title": title, "start_index": start, "end_index": end,
+            "chunk_count": len(in_range),
+            "page_start": min(page_values) if page_values else None,
+            "page_end": max(page_values) if page_values else None,
+        })
+
+    if headings:
+        first_start = headings[0][1]
+        if chunks[0].chunk_index < first_start:
+            append_section("文档开头", chunks[0].chunk_index, first_start - 1)
+        for index, (title, start, _page) in enumerate(headings):
+            next_start = headings[index + 1][1] if index + 1 < len(headings) else None
+            end = chunks[-1].chunk_index if next_start is None else max(start, next_start - 1)
+            append_section(title, start, end)
+    else:
+        # 无标题行时按已保存的章节字段（通常为空）兜底为单个目录组。
+        title = (chunks[0].section_title or "").strip() or "未分章节"
+        append_section(title, chunks[0].chunk_index, chunks[-1].chunk_index)
+    chunk_items = [{
+        "index": chunk.chunk_index,
+        "page_no": chunk.page_no,
+        "section_title": chunk.section_title or "",
+        "token_count": chunk.token_count,
+        "preview": re.sub(r"\s+", " ", chunk.content).strip()[:180],
+    } for chunk in chunks]
+    return {
+        "attachment": serialize(row),
+        "chunks": chunk_items,
+        "sections": sections,
+        "pages": pages,
     }
 
 
@@ -526,14 +649,107 @@ def _select_relevant_chunks(
     return sorted(selected, key=lambda chunk: chunk.chunk_index)
 
 
-def build_current_context(
+def _select_in_order(
+    chunks: list[ChatAttachmentChunk], budget_tokens: int
+) -> list[ChatAttachmentChunk]:
+    """按原文顺序选取连续片段（手动选章/页与继续读取使用），并预留标题 token。"""
+    if budget_tokens <= 0:
+        return []
+    selected: list[ChatAttachmentChunk] = []
+    used = 0
+    for chunk in sorted(chunks, key=lambda item: item.chunk_index):
+        cost = (chunk.token_count or estimate_tokens(chunk.content)) + 24
+        if used + cost > budget_tokens:
+            continue
+        selected.append(chunk)
+        used += cost
+    return selected
+
+
+def validate_turn_options(
+    rows: list[ChatAttachment] | None,
+    selections: dict[str, list[int]] | None,
+    continue_ids: list[str] | None,
+) -> None:
+    """校验本轮手动选片/继续读取参数只引用本轮附件，且两者不能作用于同一附件。"""
+    ids = {row.id for row in (rows or [])}
+    for attachment_id in (selections or {}):
+        if attachment_id not in ids:
+            raise BizError(400, "附件选择参数包含未知附件，请重新选择")
+    for attachment_id in (continue_ids or []):
+        if attachment_id not in ids:
+            raise BizError(400, "继续读取参数包含未知附件，请重新选择")
+    both = set((selections or {}).keys()) & set(continue_ids or [])
+    if both:
+        raise BizError(400, "同一附件不能同时手动选择片段和继续读取")
+
+
+def _previous_used(
+    db: Session, conversation_id: str | None, rows: list[ChatAttachment]
+) -> dict[str, set[int]]:
+    """按存储路径汇总历史消息已读取片段；附件重试/继续时 id 会变但文件路径共享。"""
+    result: dict[str, set[int]] = {row.id: set() for row in rows}
+    if not conversation_id:
+        return result
+    messages = list(db.execute(
+        select(Message).where(
+            Message.conversation_id == conversation_id,
+            Message.role == "user",
+            Message.attachment_context.is_not(None),
+        )
+    ).scalars().all())
+    if not messages:
+        return result
+    grouped = rows_by_messages(db, [message.id for message in messages])
+    by_path: dict[str, set[int]] = {}
+    for message in messages:
+        context = message.attachment_context or {}
+        used = context.get("used") if isinstance(context, dict) else None
+        if not isinstance(used, dict):
+            continue
+        for attachment in grouped.get(message.id, []):
+            indices = used.get(attachment.id)
+            if isinstance(indices, list):
+                by_path.setdefault(attachment.storage_path, set()).update(
+                    int(item) for item in indices if isinstance(item, int)
+                )
+    return {row.id: set(by_path.get(row.storage_path, set())) for row in rows}
+
+
+def full_read_usage(db: Session, rows: list[ChatAttachment] | None) -> dict[str, Any]:
+    """通读滚动摘要会读完全部当前文件分片，返回整份已读的使用元数据。"""
+    result = AttachmentContextResult()
+    files = [row for row in (rows or []) if row.kind == "file"]
+    chunks_map = chunks_by_attachments(db, [row.id for row in files])
+    for row in files:
+        chunks = chunks_map.get(row.id, [])
+        indices = [chunk.chunk_index for chunk in chunks]
+        result.used[row.id] = indices
+        result.unread[row.id] = []
+        result.total[row.id] = len(indices)
+        result.modes[row.id] = "full"
+    return result.as_dict()
+
+
+def build_current_context_result(
     db: Session, query: str, rows: list[ChatAttachment] | None,
     token_budget: int = ATTACHMENT_CONTEXT_BUDGET_TOKENS,
-) -> str:
-    """构造本轮附件上下文：小文档全量；大文档按问题选片；总 token 不超过预算。"""
+    *,
+    selections: dict[str, list[int]] | None = None,
+    continue_ids: list[str] | None = None,
+    conversation_id: str | None = None,
+) -> AttachmentContextResult:
+    """构造本轮附件上下文及使用记录。
+
+    模式优先级：用户手动选择 > 继续读取下一批 > 自动按问题检索。所有模式
+    共用 token 预算和片段标题预留；未读只统计历史消息与本轮都未使用过的片段。
+    """
     rows = rows or []
+    validate_turn_options(rows, selections, continue_ids)
     if not rows:
-        return ""
+        return AttachmentContextResult()
+    previous = _previous_used(db, conversation_id, rows)
+    result = AttachmentContextResult()
     remaining = max(0, int(token_budget))
     terms = _query_terms(query)
     chunks_map = chunks_by_attachments(db, [row.id for row in rows if row.kind == "file"])
@@ -563,31 +779,80 @@ def build_current_context(
             blocks.append(f"{header}（旧附件无分片，仅截取可用摘录）\n{excerpt}")
             remaining = max(0, remaining - header_cost - estimate_tokens(excerpt) - 10)
             continue
+        all_indices = [chunk.chunk_index for chunk in chunks]
+        chunk_by_index = {chunk.chunk_index: chunk for chunk in chunks}
+        result.total[row.id] = len(chunks)
+        previously_read = previous.get(row.id, set())
+        manual_requested = bool(selections and row.id in selections)
+        continue_requested = bool(continue_ids and row.id in continue_ids)
         total_tokens = sum(chunk.token_count or estimate_tokens(chunk.content) for chunk in chunks)
         header_cost = estimate_tokens(header) + 24
         if header_cost > remaining:
+            mode = "manual" if manual_requested else "continue" if continue_requested else "relevant"
+            result.modes[row.id] = mode
+            result.used[row.id] = []
+            result.unread[row.id] = sorted(set(all_indices) - previously_read)
             continue
         remaining -= header_cost
-        if total_tokens <= remaining - 8:
+        chunk_budget = max(0, remaining - 16)
+        if manual_requested:
+            raw_selection = (selections or {}).get(row.id) or []
+            requested = sorted({int(item) for item in raw_selection})
+            if not requested:
+                raise BizError(400, f"附件「{row.filename}」至少需要选择一个片段")
+            if any(item not in set(all_indices) for item in requested):
+                raise BizError(400, f"附件「{row.filename}」选中的片段不存在，请重新打开目录选择")
+            chosen = _select_in_order([chunk_by_index[item] for item in requested], chunk_budget)
+            mode = "manual"
+            note = f"按用户手动选择读取片段（已选 {len(requested)} 段）"
+        elif continue_requested:
+            pending = [chunk for chunk in chunks if chunk.chunk_index not in previously_read]
+            if not pending:
+                chosen = []
+                mode = "continue"
+                note = "所有片段已读取完毕"
+            else:
+                chosen = _select_in_order(pending, chunk_budget)
+                mode = "continue"
+                note = f"继续读取下一批片段（此前已读 {len(previously_read)}/{len(chunks)} 段）"
+        elif total_tokens <= remaining - 8:
             chosen = list(chunks)
+            mode = "all"
             note = "全文已放入本轮上下文"
         else:
-            chosen = _select_relevant_chunks(chunks, terms, max(0, remaining - 16))
+            chosen = _select_relevant_chunks(chunks, terms, chunk_budget)
+            mode = "relevant"
             note = "文档较长，按当前问题选取相关片段（未全量注入）"
-        if not chosen:
-            blocks.append(f"{header}（共 {len(chunks)} 段；本轮上下文预算不足，未选入片段）")
-            continue
         lines = [f"{header}（共 {len(chunks)} 段，{note}）"]
+        used_indices: list[int] = []
         for chunk in chosen:
-            page = f"·第 {chunk.page_no} 页" if chunk.page_no else ""
-            piece = f"〔片段 {chunk.chunk_index + 1}/{len(chunks)}{page}〕\n{chunk.content}"
+            meta = f"片段 {chunk.chunk_index + 1}/{len(chunks)}"
+            section = (chunk.section_title or "").strip()
+            if section:
+                meta += f"·{section[:40]}"
+            if chunk.page_no:
+                meta += f"·第 {chunk.page_no} 页"
+            piece = f"〔{meta}〕\n{chunk.content}"
             cost = estimate_tokens(piece)
             if cost > remaining:
                 continue
             lines.append(piece)
             remaining -= cost
+            used_indices.append(chunk.chunk_index)
         blocks.append("\n\n".join(lines))
-    return "\n\n".join(blocks).strip()
+        result.used[row.id] = sorted(used_indices)
+        result.unread[row.id] = sorted(set(all_indices) - previously_read - set(used_indices))
+        result.modes[row.id] = mode
+    result.text = "\n\n".join(blocks).strip()
+    return result
+
+
+def build_current_context(
+    db: Session, query: str, rows: list[ChatAttachment] | None,
+    token_budget: int = ATTACHMENT_CONTEXT_BUDGET_TOKENS,
+) -> str:
+    """兼容旧调用：只返回本轮附件上下文字符串（自动检索模式）。"""
+    return build_current_context_result(db, query, rows, token_budget).text
 
 
 def compose_prompt_text(content: str, attachment_context: str) -> str:

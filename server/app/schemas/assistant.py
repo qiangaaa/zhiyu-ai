@@ -216,6 +216,8 @@ class MessageOut(BaseModel):
     created_at: datetime
     references: list[dict] = Field(default_factory=list)
     attachments: list[ChatAttachmentOut] = Field(default_factory=list)
+    # 本轮附件使用/未读/总数/模式（按附件 id），用于历史中的阅读进度和继续读取。
+    attachment_context: dict | None = None
 
 
 class ChatRequest(BaseModel):
@@ -224,5 +226,8 @@ class ChatRequest(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
     # 附件 ID 来自 POST /attachments；发送前校验归属，消息落库时绑定。
     attachment_ids: list[str] = Field(default_factory=list, max_length=5)
+    # 手动选中的片段索引与继续读取方向（工作室对话同样支持阅读范围）。
+    attachment_selection: dict[str, list[int]] = Field(default_factory=dict)
+    attachment_continue: list[str] = Field(default_factory=list, max_length=5)
     # None 表示沿用应用配置/模型默认；true/false 表示用户本次对话显式开关（仅工作室对话与预览使用）。
     enable_thinking: bool | None = None

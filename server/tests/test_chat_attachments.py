@@ -497,3 +497,63 @@ def test_late_relevant_chunk_is_not_crowded_out_by_leading_generic_chunks(
         assert estimate_tokens(context) <= 12000
     finally:
         db.close()
+
+
+def test_outline_manual_chapter_selection_and_continue_reading_with_usage(
+    client, attachment_env, monkeypatch
+):
+    """目录可手动选章；消息记录本轮使用/未读；下一轮继续读取剩余片段且使用记录换键正确。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(
+        client, h, "带章节阅读制度.txt", _long_document().encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    attachment = uploaded.json()["data"]
+    aid = attachment["id"]
+    outline_response = client.get(f"{ATTACHMENTS}/{aid}/outline", headers=h)
+    assert outline_response.status_code == 200, outline_response.text
+    outline = outline_response.json()["data"]
+    assert len(outline["chunks"]) == attachment["chunk_count"] > 1
+    assert "pages" in outline
+    target = next(section for section in outline["sections"] if "第46节" in section["title"])
+    selected = list(range(target["start_index"], target["end_index"] + 1))
+
+    captured = []
+    monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
+    monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
+    first = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "请根据选中的内容说明特殊退货政策。", "model_id": attachment_env["plain"],
+        "attachment_ids": [aid], "attachment_selection": {aid: selected},
+    }, headers=h)
+    assert first.status_code == 200 and "event: done" in first.text
+    payload_text = captured[0]["messages"][-1]["content"]
+    assert isinstance(payload_text, str)
+    assert "RETURNCODE-XZ991" in payload_text
+    assert "TAILMARK-XZ777" not in payload_text
+    assert "手动选择" in payload_text
+
+    messages = client.get(f"{GENERAL}/sessions/{attachment_env['sid']}/messages", headers=h).json()["data"]
+    first_user = messages[0]
+    first_ctx = first_user["attachment_context"]
+    first_used = set(first_ctx["used"][aid])
+    first_unread = set(first_ctx["unread"][aid])
+    assert first_ctx["modes"][aid] == "manual"
+    assert first_used == set(selected) and first_used.isdisjoint(first_unread)
+    assert first_unread and first_ctx["total"][aid] == attachment["chunk_count"]
+
+    captured.clear()
+    second = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+        "content": "继续读取下一批附件内容。", "model_id": attachment_env["plain"],
+        "attachment_ids": [aid], "attachment_continue": [aid],
+    }, headers=h)
+    assert second.status_code == 200 and "event: done" in second.text
+    assert "继续读取下一批片段" in str(captured[0]["messages"][-1]["content"])
+    messages = client.get(f"{GENERAL}/sessions/{attachment_env['sid']}/messages", headers=h).json()["data"]
+    last_user = [message for message in messages if message["role"] == "user"][-1]
+    new_attachment_id = last_user["attachments"][0]["id"]
+    assert new_attachment_id != aid  # 复用的旧附件会复制绑定，记录必须使用新 ID
+    second_ctx = last_user["attachment_context"]
+    assert second_ctx["modes"][new_attachment_id] == "continue"
+    second_used = set(second_ctx["used"][new_attachment_id])
+    assert second_used and second_used.isdisjoint(first_used)
+    assert set(second_ctx["unread"][new_attachment_id]) == first_unread - second_used

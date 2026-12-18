@@ -269,6 +269,9 @@ def _build_messages(
     max_tokens: int = 2048,
     attachments: list[ChatAttachment] | None = None,
     attachment_context_override: str | None = None,
+    attachment_selection: dict[str, list[int]] | None = None,
+    attachment_continue: list[str] | None = None,
+    attachment_usage_out: dict | None = None,
 ) -> list[dict]:
     """拼装上游 messages：系统提示词 + 摘要 + 预算内的最近历史 + 本轮输入。
 
@@ -313,14 +316,23 @@ def _build_messages(
     )
     # 本轮附件只按预算放入：小文档全量，大文档按问题检索分片；通读任务用滚动摘要覆盖。
     attachment_budget = _attachment_context_budget(messages, user_input, attachments, max_tokens)
+    attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
+        attachment_usage = attachment_service.full_read_usage(db, attachments or [])
     elif attachments:
-        attachment_context = attachment_service.build_current_context(
-            db, user_input, attachments, attachment_budget
+        context_result = attachment_service.build_current_context_result(
+            db, user_input, attachments, attachment_budget,
+            selections=attachment_selection, continue_ids=attachment_continue,
+            conversation_id=conversation.id,
         )
+        attachment_context = context_result.text
+        attachment_usage = context_result.as_dict()
     else:
         attachment_context = ""
+    if attachment_usage_out is not None:
+        attachment_usage_out.clear()
+        attachment_usage_out.update(attachment_usage)
     current_text = attachment_service.compose_prompt_text(user_input, attachment_context)
     image_tokens = sum(
         IMAGE_INPUT_TOKEN_ESTIMATE for row in (attachments or []) if row.kind == "image"
@@ -403,6 +415,7 @@ def _persist_user_message(
     conversation: Conversation,
     content: str,
     attachments: list[ChatAttachment] | None = None,
+    attachment_context: dict | None = None,
 ) -> None:
     """先落用户消息：失败或中断时用户仍能看到自己问过什么。
 
@@ -423,10 +436,13 @@ def _persist_user_message(
     else:
         message = Message(
             id=new_id(), conversation_id=conversation.id, role="user", content=content,
+            attachment_context=attachment_context,
             created_at=now,  # 真实时间，不用 -1s 偏移（C1）
         )
         db.add(message)
         db.flush()
+    message.attachment_context = attachment_context
+    binding_map: dict[str, str] = {}
     if attachments:
         # 流式响应开始时依赖注入的 Session 可能已结束事务，之前加载的 ORM 对象会脱离会话；
         # 因此按 ID 在当前事务中重新查询附件，再绑定到刚保存的用户消息。
@@ -437,7 +453,21 @@ def _persist_user_message(
         by_id = {row.id: row for row in refreshed}
         ordered = [by_id[attachment_id] for attachment_id in attachment_ids if attachment_id in by_id]
         # 首次发送把待发送附件绑定到消息；重试复用的已绑定附件会复制共享存储的绑定记录。
-        attachment_service.bind_to_message(db, ordered, message.id, conversation.id)
+        binding_map = attachment_service.bind_to_message(db, ordered, message.id, conversation.id)
+    if attachment_context:
+        # 复用旧附件时 bind_to_message 会克隆新附件 ID，使用记录同步换键，
+        # 否则页面的阅读进度会按旧 ID 找不到当前消息的附件。
+        remapped = dict(attachment_context)
+        for key in ("used", "unread", "total", "modes"):
+            values = attachment_context.get(key)
+            if isinstance(values, dict):
+                remapped[key] = {
+                    binding_map.get(attachment_id, attachment_id): value
+                    for attachment_id, value in values.items()
+                }
+        message.attachment_context = remapped
+    else:
+        message.attachment_context = None
     conversation.last_active_at = now
     db.commit()
 
@@ -457,6 +487,7 @@ async def _run_stream(
     public_snippet: bool = True,
     show_reasoning: bool = True,
     attachments: list[ChatAttachment] | None = None,
+    attachment_context: dict | None = None,
 ) -> AsyncIterator[str]:
     """流式对话的共享内核：落用户消息 → 发引用 → 转发 → 落助手消息。
 
@@ -465,7 +496,14 @@ async def _run_stream(
     """
     # 必须在发 reference 之前提交：客户端收到引用即断开时不能丢用户消息。
     if not preview:
-        _persist_user_message(db, conversation, user_content, attachments=attachments)
+        _persist_user_message(
+            db, conversation, user_content, attachments=attachments,
+            attachment_context=attachment_context,
+        )
+
+    if attachment_context and attachment_context.get("total"):
+        # 先告诉前端本轮选中了哪些片段、还有哪些未读；历史消息也保存了同一份记录。
+        yield sse.event("attachment_usage", attachment_context)
 
     if route_name:
         # 通用对话的可选事件：前端可用它显示「本次参考了 XX 分类」。
@@ -550,6 +588,8 @@ async def stream_reply(
     preview: bool = False,
     enable_thinking: bool | None = None,
     attachments: list[ChatAttachment] | None = None,
+    attachment_selection: dict[str, list[int]] | None = None,
+    attachment_continue: list[str] | None = None,
 ) -> AsyncIterator[str]:
     """逐条产出 SSE 事件字符串；preview 模式不写库。
 
@@ -578,15 +618,19 @@ async def stream_reply(
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
     attachment_context_override: str | None = None
-    if attachments and attachment_service.wants_full_read(content):
+    if (attachments and not attachment_selection and not attachment_continue
+            and attachment_service.wants_full_read(content)):
         attachment_context_override = await _rolling_full_read_summary(
             db, model, base_url=base_url, api_key=api_key, params=params,
             attachments=attachments, query=content,
         )
+    attachment_usage: dict = {}
     # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。
     messages = _build_messages(
         db, assistant, conversation, content, refs, max_tokens=params.max_tokens,
         attachments=attachments, attachment_context_override=attachment_context_override,
+        attachment_selection=attachment_selection, attachment_continue=attachment_continue,
+        attachment_usage_out=attachment_usage,
     )
     _enforce_input_budget(messages, params)
     payload = build_upstream_payload(
@@ -599,7 +643,7 @@ async def stream_reply(
         base_url=base_url, api_key=api_key, payload=payload,
         refs=refs, params=params, user_content=content, preview=preview,
         show_reasoning=params.enable_thinking,
-        attachments=attachments,
+        attachments=attachments, attachment_context=attachment_usage,
     ):
         yield frame
 
@@ -633,6 +677,9 @@ def _build_general_messages(
     knowledge_system: str | None = None,
     attachments: list[ChatAttachment] | None = None,
     attachment_context_override: str | None = None,
+    attachment_selection: dict[str, list[int]] | None = None,
+    attachment_continue: list[str] | None = None,
+    attachment_usage_out: dict | None = None,
 ) -> list[dict]:
     """通用对话上下文：内部知识 system + 摘要 + 预算内历史 + 本轮输入。
 
@@ -669,14 +716,23 @@ def _build_general_messages(
             "role": message.role, "content": content, "tokens": estimate_tokens(content),
         })
     attachment_budget = _attachment_context_budget(messages, user_input, attachments, max_tokens)
+    attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
+        attachment_usage = attachment_service.full_read_usage(db, attachments or [])
     elif attachments:
-        attachment_context = attachment_service.build_current_context(
-            db, user_input, attachments, attachment_budget
+        context_result = attachment_service.build_current_context_result(
+            db, user_input, attachments, attachment_budget,
+            selections=attachment_selection, continue_ids=attachment_continue,
+            conversation_id=conversation.id,
         )
+        attachment_context = context_result.text
+        attachment_usage = context_result.as_dict()
     else:
         attachment_context = ""
+    if attachment_usage_out is not None:
+        attachment_usage_out.clear()
+        attachment_usage_out.update(attachment_usage)
     current_text = attachment_service.compose_prompt_text(user_input, attachment_context)
     image_tokens = sum(
         IMAGE_INPUT_TOKEN_ESTIMATE for row in (attachments or []) if row.kind == "image"
@@ -704,6 +760,8 @@ async def stream_reply_general(
     content: str,
     enable_thinking: bool = False,
     attachments: list[ChatAttachment] | None = None,
+    attachment_selection: dict[str, list[int]] | None = None,
+    attachment_continue: list[str] | None = None,
 ) -> AsyncIterator[str]:
     """通用对话：规则/向量路由到管理员维护的单位知识，参数固定。
 
@@ -720,12 +778,14 @@ async def stream_reply_general(
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
     attachment_context_override: str | None = None
-    if attachments and attachment_service.wants_full_read(content):
+    if (attachments and not attachment_selection and not attachment_continue
+            and attachment_service.wants_full_read(content)):
         attachment_context_override = await _rolling_full_read_summary(
             db, model, base_url=provider.base_url,
             api_key=decrypt_secret(provider.api_key_encrypted), params=params,
             attachments=attachments, query=content,
         )
+    attachment_usage: dict = {}
 
     # W3：路由与检索失败不能影响回答，统一吞掉异常按 miss 处理。
     try:
@@ -756,6 +816,8 @@ async def stream_reply_general(
         db, conversation, content, max_tokens=params.max_tokens,
         knowledge_system=knowledge_system, attachments=attachments,
         attachment_context_override=attachment_context_override,
+        attachment_selection=attachment_selection, attachment_continue=attachment_continue,
+        attachment_usage_out=attachment_usage,
     )
     _enforce_input_budget(messages, params)
     payload = build_upstream_payload(
@@ -774,7 +836,7 @@ async def stream_reply_general(
         route_name=route_result.category.name if route_result.category else None,
         public_snippet=False,  # 用户看不到内部资料原文
         show_reasoning=enable_thinking,
-        attachments=attachments,
+        attachments=attachments, attachment_context=attachment_usage,
     ):
         yield frame
 

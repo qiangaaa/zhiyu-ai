@@ -548,6 +548,7 @@ def fork_session(
             is_compacted=message.is_compacted,
             params_snapshot=message.params_snapshot,
             tool_calls=message.tool_calls,
+            attachment_context=message.attachment_context,
             created_at=cursor,
         )
         db.add(copied_message)
@@ -633,6 +634,8 @@ async def chat(
             async for frame in chat_service.stream_reply_general(
                 db, conversation, model, payload.content, payload.enable_thinking,
                 attachments=attachments,
+                attachment_selection=payload.attachment_selection,
+                attachment_continue=payload.attachment_continue,
             ):
                 yield frame
         except BizError as exc:

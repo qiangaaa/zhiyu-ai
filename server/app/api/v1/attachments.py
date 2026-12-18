@@ -52,3 +52,16 @@ def download_attachment(
         media_type=row.mime_type or "application/octet-stream",
         filename=row.filename,
     )
+
+
+@router.get("/{attachment_id}/outline")
+def attachment_outline(
+    attachment_id: str,
+    db=Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """返回文档附件的章节目录、页码分组与片段预览，供阅读范围 UI 使用。"""
+    row = db.get(ChatAttachment, attachment_id)
+    if row is None or row.user_id != user.id:
+        raise BizError(404, "附件不存在")
+    return ok(attachment_service.outline(db, row))

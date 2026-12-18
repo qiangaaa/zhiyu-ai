@@ -238,6 +238,8 @@ async def chat(
                 db, user, conversation, assistant, payload.content,
                 enable_thinking=payload.enable_thinking,
                 attachments=attachments,
+                attachment_selection=payload.attachment_selection,
+                attachment_continue=payload.attachment_continue,
             ):
                 yield frame
         except BizError as exc:
@@ -284,7 +286,7 @@ async def preview(
 ):
     """编辑器调试预览：SSE 输出，不写库、不产生会话。"""
     assistant = _get_assistant(db, assistant_id, user)
-    if payload.attachment_ids:
+    if payload.attachment_ids or payload.attachment_selection or payload.attachment_continue:
         raise BizError(400, "调试预览暂不支持附件，请在应用对话中上传")
     # S3：draft 也允许预览，但模型必须可用。
     chat_service.ensure_upstream_ready(db, assistant)

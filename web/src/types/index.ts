@@ -118,6 +118,49 @@ export interface ChatAttachment {
   chunk_count?: number;
 }
 
+/** 文档目录中的单个片段预览（正文由模型按需读取，前端只展示短预览）。 */
+export interface AttachmentOutlineChunk {
+  index: number;
+  page_no: number | null;
+  section_title: string;
+  token_count: number;
+  preview: string;
+}
+
+/** 按章节连续分组的片段范围；勾选即选中范围内全部片段。 */
+export interface AttachmentOutlineSection {
+  title: string;
+  start_index: number;
+  end_index: number;
+  chunk_count: number;
+  page_start: number | null;
+  page_end: number | null;
+}
+
+/** 按页码分组的片段范围。 */
+export interface AttachmentOutlinePage {
+  page_no: number;
+  start_index: number;
+  end_index: number;
+  chunk_count: number;
+}
+
+/** GET /attachments/{id}/outline 返回的文档阅读目录。 */
+export interface AttachmentOutline {
+  attachment: ChatAttachment;
+  chunks: AttachmentOutlineChunk[];
+  sections: AttachmentOutlineSection[];
+  pages: AttachmentOutlinePage[];
+}
+
+/** 每个用户消息保存的附件阅读记录：按附件 ID 索引。 */
+export interface AttachmentUsage {
+  used: Record<string, number[]>;
+  unread: Record<string, number[]>;
+  total: Record<string, number>;
+  modes?: Record<string, "all" | "relevant" | "manual" | "continue" | "full">;
+}
+
 export interface ChatMessage {
   id: string;
   role: string;
@@ -129,6 +172,8 @@ export interface ChatMessage {
   created_at: string;
   references: MessageReferenceItem[];
   attachments?: ChatAttachment[];
+  /** 本轮附件实际使用/尚未读取的片段与阅读模式。 */
+  attachment_context?: AttachmentUsage | null;
 }
 
 export interface GeneralKbCategory {
@@ -144,6 +189,7 @@ export interface GeneralKbCategory {
 export type SseEvent =
   | { type: "route"; data: { category: string } }
   | { type: "reference"; data: MessageReferenceItem & { index: number } }
+  | { type: "attachment_usage"; data: AttachmentUsage }
   | { type: "delta"; data: { content: string } }
   | { type: "reasoning"; data: { content: string } }
   | { type: "compact"; data: { summary_version: number } }

@@ -3,7 +3,8 @@ import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { attachmentApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { ChatAttachment } from "@/types";
+import type { AttachmentUsage, ChatAttachment } from "@/types";
+import { AttachmentUsagePanel } from "./AttachmentReader";
 import "./chat-attachments.css";
 
 /** 与服务端/知识库对齐的附件选择器过滤项；后端仍会再做扩展名与魔数校验。 */
@@ -93,12 +94,16 @@ async function downloadAttachment(attachment: ChatAttachment, toast: (message: s
 
 /** 输入区上方待发送附件：图片缩略图、文件卡片、上传中状态和移除按钮。 */
 export function ChatAttachmentDraftList({
-  items, uploading, onRemove, disabled = false,
+  items, uploading, onRemove, disabled = false, selectionCounts, onOpenDocument,
 }: {
   items: ChatAttachment[];
   uploading: boolean;
   onRemove: (id: string) => void;
   disabled?: boolean;
+  /** 每个附件已手动勾选的片段数量；未列出的附件保持自动检索。 */
+  selectionCounts?: Record<string, number>;
+  /** 打开文档目录与阅读范围选择对话框。 */
+  onOpenDocument?: (attachment: ChatAttachment) => void;
 }) {
   if (items.length === 0 && !uploading) return null;
   return (
@@ -118,8 +123,20 @@ export function ChatAttachmentDraftList({
             <span className="chat-attach-name" title={item.summary ? `${item.filename}\n${item.summary}` : item.filename}>{item.filename}</span>
             <span className="chat-attach-meta">
               {formatBytes(item.size)}{item.kind === "image" ? " · 图片" : item.text_ready ? ` · 已读取文本${item.chunk_count ? ` · ${item.chunk_count} 段` : ""}` : ""}
+              {item.kind === "file" && selectionCounts?.[item.id] ? ` · 只读所选 ${selectionCounts[item.id]} 段` : ""}
             </span>
           </span>
+          {item.kind === "file" && item.text_ready && !!item.chunk_count && onOpenDocument ? (
+            <button
+              type="button"
+              className="chat-attach-browse"
+              title="查看目录、页码与片段，选择阅读范围"
+              disabled={disabled}
+              onClick={() => onOpenDocument(item)}
+            >
+              目录
+            </button>
+          ) : null}
           <button
             type="button"
             className="chat-attach-remove"
@@ -184,8 +201,16 @@ export function ChatAttachmentUploadButton({
   );
 }
 
-/** 已发送用户消息内的附件列表：图片可查看大图，文件可点击下载。 */
-export function MessageAttachments({ attachments }: { attachments?: ChatAttachment[] }) {
+/** 已发送用户消息内的附件列表：图片可查看大图，文件可点击下载，并展示阅读进度。 */
+export function MessageAttachments({
+  attachments, attachmentContext, onOpenDocument, onContinue, busy = false,
+}: {
+  attachments?: ChatAttachment[];
+  attachmentContext?: AttachmentUsage | null;
+  onOpenDocument?: (attachment: ChatAttachment) => void;
+  onContinue?: (attachment: ChatAttachment) => void;
+  busy?: boolean;
+}) {
   const toast = useToast();
   if (!attachments || attachments.length === 0) return null;
   return (
@@ -216,6 +241,13 @@ export function MessageAttachments({ attachments }: { attachments?: ChatAttachme
           </button>
         )
       ))}
+      <AttachmentUsagePanel
+        attachments={attachments}
+        context={attachmentContext}
+        onOpenDocument={onOpenDocument}
+        onContinue={onContinue}
+        busy={busy}
+      />
     </div>
   );
 }

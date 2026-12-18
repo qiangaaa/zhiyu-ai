@@ -104,6 +104,8 @@ class Message(IdMixin, Base):
     is_compacted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     params_snapshot: Mapped[dict | None] = mapped_column(JSONText)
     tool_calls: Mapped[list | None] = mapped_column(JSONText)
+    # 本轮附件上下文使用记录：used/unread/total/modes（按附件 id），用于继续读取与历史展示。
+    attachment_context: Mapped[dict | None] = mapped_column(JSONText)
     created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
 
 
@@ -186,4 +188,6 @@ class ChatAttachmentChunk(IdMixin, Base):
     content: Mapped[str] = mapped_column(Text)
     token_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     page_no: Mapped[int | None] = mapped_column(Integer)
+    # 文档章节标题（上传时从标题行推断；无章节结构时为空）。
+    section_title: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(), server_default=func.now())
