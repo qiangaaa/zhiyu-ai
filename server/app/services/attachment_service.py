@@ -286,18 +286,14 @@ def rows_by_messages(db: Session, message_ids: list[str]) -> dict[str, list[Chat
     return grouped
 
 
-def _image_note(row: ChatAttachment, *, vision_capable: bool, current: bool) -> str:
-    """生成图片附件在模型文本上下文中的说明。"""
+def _image_note(row: ChatAttachment, *, current: bool) -> str:
+    """生成图片附件在模型文本上下文中的说明；不在后端预判模型能否收图。"""
     if not current:
         return "（历史图片附件）"
-    if vision_capable:
-        return "（图片内容随本条消息的视觉输入提供）"
-    return "（当前模型不支持直接查看图片，请明确告知用户无法读取图片内容，不要猜测图片内容）"
+    return "（图片内容随本条消息的视觉输入提供）"
 
 
-def attachment_text(
-    rows: list[ChatAttachment], *, vision_capable: bool = False, current: bool = True
-) -> str:
+def attachment_text(rows: list[ChatAttachment], *, current: bool = True) -> str:
     """把附件元数据/文本拼成模型上下文片段，总文本量封顶避免挤爆上下文。"""
     if not rows:
         return ""
@@ -305,7 +301,7 @@ def attachment_text(
     remaining = MAX_CONTEXT_CHARS
     for index, row in enumerate(rows, start=1):
         if row.kind == "image":
-            blocks.append(f"[附件 {index}] 图片：{row.filename}{_image_note(row, vision_capable=vision_capable, current=current)}")
+            blocks.append(f"[附件 {index}] 图片：{row.filename}{_image_note(row, current=current)}")
             continue
         text = (row.extracted_text or "").strip()
         if not text:
@@ -320,12 +316,10 @@ def attachment_text(
     return "\n\n".join(blocks)
 
 
-def compose_user_text(
-    content: str, rows: list[ChatAttachment] | None, *, vision_capable: bool = False
-) -> str:
+def compose_user_text(content: str, rows: list[ChatAttachment] | None) -> str:
     """本轮用户消息的文本形式：原问题 + 附件说明/提取正文。"""
     base = (content or "").strip()
-    extra = attachment_text(rows or [], vision_capable=vision_capable, current=True)
+    extra = attachment_text(rows or [], current=True)
     if not extra:
         return base
     prefix = base if base else "用户未输入文字，仅上传了附件。"
@@ -333,12 +327,12 @@ def compose_user_text(
 
 
 def compose_user_content(
-    content: str, rows: list[ChatAttachment] | None, *, vision_capable: bool = False
+    content: str, rows: list[ChatAttachment] | None
 ) -> str | list[dict[str, Any]]:
-    """构造上游 user content：文本模型收到字符串；视觉模型额外附带图片 base64 数据。"""
+    """构造上游 user content：有图片时总是附带 base64 图片数据，由上游模型决定是否接受。"""
     rows = rows or []
-    text = compose_user_text(content, rows, vision_capable=vision_capable)
-    images = [row for row in rows if row.kind == "image"] if vision_capable else []
+    text = compose_user_text(content, rows)
+    images = [row for row in rows if row.kind == "image"]
     if not images:
         return text
     parts: list[dict[str, Any]] = [{"type": "text", "text": text}]
@@ -357,7 +351,7 @@ def compose_user_content(
 
 def history_text(content: str, rows: list[ChatAttachment] | None) -> str:
     """历史消息进入模型上下文时追加其附件正文/说明（不重复发送图片二进制）。"""
-    extra = attachment_text(rows or [], vision_capable=False, current=False)
+    extra = attachment_text(rows or [], current=False)
     if not extra:
         return content
     return f"{content}\n\n【用户此前上传的附件】\n{extra}"

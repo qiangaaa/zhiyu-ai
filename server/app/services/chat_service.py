@@ -20,7 +20,6 @@ from app.core.model_params import (
     general_chat_params_for_model,
     merge_studio_params,
     supports_thinking,
-    supports_vision,
 )
 from app.core.responses import BizError
 from app.core.secrets import decrypt_secret
@@ -160,7 +159,6 @@ def _build_messages(
     refs: list[dict],
     max_tokens: int = 2048,
     attachments: list[ChatAttachment] | None = None,
-    vision_capable: bool = False,
 ) -> list[dict]:
     """拼装上游 messages：系统提示词 + 摘要 + 预算内的最近历史 + 本轮输入。
 
@@ -202,9 +200,7 @@ def _build_messages(
         db, [message_id for m in history if (message_id := getattr(m, "id", None))]
     )
     # 本轮用户文本包含提取出的附件正文，必须计入固定预算，否则长附件会挤爆上下文。
-    current_text = attachment_service.compose_user_text(
-        user_input, attachments or [], vision_capable=vision_capable
-    )
+    current_text = attachment_service.compose_user_text(user_input, attachments or [])
     fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
     # P0：DB 查询是 created_at DESC（最新在前），而 fit_history_by_budget 要求
     # 入参为时间正序（它内部 reversed 从最新往回保留、最后 reverse 回正序）。
@@ -226,12 +222,10 @@ def _build_messages(
         )
     for item in kept:
         messages.append({"role": item["role"], "content": item["content"]})
-    # 文本模型收到原问题 + 附件正文；具备视觉能力的模型额外收到 image_url 图片块。
+    # 图片附件不预判模型能力，统一以 image_url 图片块发给上游，是否接受由上游决定。
     messages.append({
         "role": "user",
-        "content": attachment_service.compose_user_content(
-            user_input, attachments or [], vision_capable=vision_capable
-        ),
+        "content": attachment_service.compose_user_content(user_input, attachments or []),
     })
     return messages
 
@@ -450,10 +444,9 @@ async def stream_reply(
     if params.enable_thinking:
         params.max_tokens = max(params.max_tokens, THINKING_MIN_MAX_TOKENS)
     # 必须在写用户消息之前拼上下文，否则历史里会多出本轮用户消息。
-    vision_capable = supports_vision(model.params, model.model_name)
     messages = _build_messages(
         db, assistant, conversation, content, refs, max_tokens=params.max_tokens,
-        attachments=attachments, vision_capable=vision_capable,
+        attachments=attachments,
     )
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,
@@ -498,7 +491,6 @@ def _build_general_messages(
     db: Session, conversation: Conversation, user_input: str, max_tokens: int = 2048,
     knowledge_system: str | None = None,
     attachments: list[ChatAttachment] | None = None,
-    vision_capable: bool = False,
 ) -> list[dict]:
     """通用对话上下文：内部知识 system + 摘要 + 预算内历史 + 本轮输入。
 
@@ -532,9 +524,7 @@ def _build_general_messages(
         history_items.append({
             "role": message.role, "content": content, "tokens": estimate_tokens(content),
         })
-    current_text = attachment_service.compose_user_text(
-        user_input, attachments or [], vision_capable=vision_capable
-    )
+    current_text = attachment_service.compose_user_text(user_input, attachments or [])
     fixed_tokens = sum(estimate_tokens(m["content"]) for m in messages) + estimate_tokens(current_text)
     kept = fit_history_by_budget(history_items, fixed_tokens=fixed_tokens, max_tokens=max_tokens)
     if len(kept) < len(history_items):
@@ -546,9 +536,7 @@ def _build_general_messages(
         messages.append({"role": item["role"], "content": item["content"]})
     messages.append({
         "role": "user",
-        "content": attachment_service.compose_user_content(
-            user_input, attachments or [], vision_capable=vision_capable
-        ),
+        "content": attachment_service.compose_user_content(user_input, attachments or []),
     })
     return messages
 
@@ -600,12 +588,10 @@ async def stream_reply_general(
         now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
         knowledge_system = general_knowledge_service.build_system_prompt(hits, now)
 
-    vision_capable = supports_vision(model.params, model.model_name)
     # 先拿参数再拼上下文：max_tokens 决定输入侧历史预算（小项 3）。
     messages = _build_general_messages(
         db, conversation, content, max_tokens=params.max_tokens,
         knowledge_system=knowledge_system, attachments=attachments,
-        vision_capable=vision_capable,
     )
     payload = build_upstream_payload(
         model.model_name, messages, params, stream=True,

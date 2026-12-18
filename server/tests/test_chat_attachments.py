@@ -62,10 +62,16 @@ def attachment_env(client, seeded_admin, tmp_path, monkeypatch):
         "provider_id": provider_id, "model_name": "plain-chat", "capability": "LLM",
     }, headers=headers).json()["data"]["id"]
     vision = client.post("/api/v1/models", json={
-        "provider_id": provider_id, "model_name": "qwen3-vl-plus", "capability": "LLM",
+        "provider_id": provider_id, "model_name": "qwen4-35b-a3b", "capability": "LLM",
+    }, headers=headers).json()["data"]["id"]
+    deepseek = client.post("/api/v1/models", json={
+        "provider_id": provider_id, "model_name": "deepseek-v4.1-flash", "capability": "LLM",
     }, headers=headers).json()["data"]["id"]
     sid = client.post(f"{GENERAL}/sessions", json={}, headers=headers).json()["data"]["id"]
-    return {"headers": headers, "plain": plain, "vision": vision, "sid": sid, "root": tmp_path / "uploads"}
+    return {
+        "headers": headers, "plain": plain, "vision": vision, "deepseek": deepseek,
+        "sid": sid, "root": tmp_path / "uploads",
+    }
 
 
 def _upload(client, headers, filename, content, content_type):
@@ -144,43 +150,30 @@ def test_general_chat_accepts_text_attachment_and_preserves_history(
         db.close()
 
 
-def test_vision_model_receives_image_parts_when_images_uploaded(
+def test_all_chat_models_receive_image_parts_without_backend_vision_check(
     client, attachment_env, monkeypatch
 ):
-    """图片附件在视觉模型下走 image_url；模型列表暴露 supports_vision。"""
+    """图片附件不预判模型能力：qwen4、deepseek-v4.1 与普通模型都直接收到 image_url。"""
     h = attachment_env["headers"]
     uploaded = _upload(client, h, "screenshot.png", TINY_PNG, "image/png")
     assert uploaded.status_code == 200, uploaded.text
     attachment = uploaded.json()["data"]
     assert attachment["kind"] == "image" and attachment["text_ready"] is False
 
-    models = client.get("/api/v1/models?capability=LLM", headers=h).json()["data"]
-    vision_row = next(model for model in models if model["id"] == attachment_env["vision"])
-    assert vision_row["supports_vision"] is True
-
     captured = []
     monkeypatch.setattr("app.services.chat_service.stream_chat", _fake_stream(captured))
     monkeypatch.setattr("app.api.v1.general._run_compact", lambda *_a, **_k: None)
-    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
-        "content": "请看图片", "model_id": attachment_env["vision"],
-        "attachment_ids": [attachment["id"]],
-    }, headers=h)
-    assert response.status_code == 200, response.text
-    content = captured[0]["messages"][-1]["content"]
-    assert isinstance(content, list)
-    assert any(part.get("type") == "image_url" for part in content)
-    assert any("screenshot.png" in part.get("text", "") for part in content if part.get("type") == "text")
-
-    # 同一图片附件在普通文本模型下不会收到 image_url，只得到无法读取的说明。
-    captured.clear()
-    response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
-        "content": "再用一个文本模型看看", "model_id": attachment_env["plain"],
-        "attachment_ids": [attachment["id"]],
-    }, headers=h)
-    assert response.status_code == 200, response.text
-    plain_content = captured[0]["messages"][-1]["content"]
-    assert isinstance(plain_content, str)
-    assert "当前模型不支持直接查看图片" in plain_content
+    for model_key in ("vision", "deepseek", "plain"):
+        captured.clear()
+        response = client.post(f"{GENERAL}/sessions/{attachment_env['sid']}/chat", json={
+            "content": f"请看图片（{model_key}）", "model_id": attachment_env[model_key],
+            "attachment_ids": [attachment["id"]],
+        }, headers=h)
+        assert response.status_code == 200, response.text
+        content = captured[0]["messages"][-1]["content"]
+        assert isinstance(content, list), f"{model_key} should receive multimodal content"
+        assert any(part.get("type") == "image_url" for part in content)
+        assert any("screenshot.png" in part.get("text", "") for part in content if part.get("type") == "text")
 
 
 def test_failed_general_chat_can_retry_with_same_attachment_without_duplicating_message(

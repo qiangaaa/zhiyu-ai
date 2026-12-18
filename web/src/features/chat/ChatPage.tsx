@@ -437,11 +437,6 @@ export function ChatPage() {
     : !activeModel.supports_thinking
       ? "当前模型不支持深度思考"
       : "";
-  /** 图片附件仅能被视觉模型直接读取；否则明确提示用户，避免误以为模型已经看见。 */
-  const imageAttachmentHint = attachments.some((item) => item.kind === "image")
-    && activeModel && !activeModel.supports_vision
-    ? "当前模型不支持直接查看图片，图片会保存到消息中，但模型无法读取图片内容。"
-    : "";
 
   /** 把当前会话 ID 写入/移出地址栏 ?session=，刷新后仍能恢复当前对话。 */
   const syncSessionParam = useCallback((sessionId: string | null) => {
@@ -1936,9 +1931,6 @@ export function ChatPage() {
                   uploading={attachmentsUploading}
                   onRemove={removeAttachment}
                 />
-                {imageAttachmentHint ? (
-                  <div className="chat-attach-model-hint" role="note">{imageAttachmentHint}</div>
-                ) : null}
                 <textarea
                   ref={textareaRef}
                   value={draft}

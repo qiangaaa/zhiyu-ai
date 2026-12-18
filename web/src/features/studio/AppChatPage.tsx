@@ -295,11 +295,6 @@ export function AppChatPage() {
           ? "当前模型不支持深度思考"
           : "";
   const composerStatusHint = loadError || isDraft || !assistant ? composerHint : (thinkingHint || composerHint);
-  /** 图片附件只能由支持视觉的模型读取；当前模型不支持时给予明确提示。 */
-  const imageAttachmentHint = attachments.some((item) => item.kind === "image")
-    && activeModel && !activeModel.supports_vision
-    ? "当前模型不支持直接查看图片，图片会保存到消息中，但模型无法读取图片内容。"
-    : "";
   const activeSessionId = current?.id ?? null;
   // 切换会话时后台流归属不变；只有当前可见会话恰好是流所属会话才展示流式内容。
   const viewStreaming = streaming && streamSessionRef.current === activeSessionId;
@@ -1256,9 +1251,6 @@ export function AppChatPage() {
               onRemove={removeAttachment}
               disabled={!isPublished}
             />
-            {imageAttachmentHint ? (
-              <div className="chat-attach-model-hint" role="note">{imageAttachmentHint}</div>
-            ) : null}
             <textarea
               className="ac-input"
               value={draft}

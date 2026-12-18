@@ -53,7 +53,7 @@ GENERAL_CHAT_PARAMS = ModelParams(
 # models.params 里除工作室参数外的元数据键。
 # ModelParams 是 extra='forbid'，所以元数据必须在进入参数合并前剥离，
 # 否则带 supports_thinking 的模型会在工作室对话时报 500。
-MODEL_META_KEYS = ("supports_thinking", "supports_thinking_manual", "supports_vision")
+MODEL_META_KEYS = ("supports_thinking", "supports_thinking_manual")
 
 # 按模型名猜测是否支持深度思考；管理员可在模型编辑页纠正。
 THINKING_NAME_HINTS = (
@@ -69,25 +69,6 @@ def guess_supports_thinking(model_name: str) -> bool:
     """按模型名启发式判断是否支持深度思考（仅用于建模型时的初值）。"""
     name = (model_name or "").lower()
     return any(hint in name for hint in THINKING_NAME_HINTS)
-
-
-def guess_supports_vision(model_name: str) -> bool:
-    """按模型名启发式判断是否能接收 OpenAI 兼容的多模态图片输入。
-
-    仅用于对话附件提示与是否发送 image_url；文本模型不会收到图片二进制。
-    """
-    name = (model_name or "").lower()
-    return any(hint in name for hint in (
-        "vision", "-vl", "vl-", "/vl", "-omni", "/omni", "gpt-4o", "gpt-4.1", "gpt-5", "gemini",
-    ))
-
-
-def supports_vision(params: dict[str, Any] | None, model_name: str | None = None) -> bool:
-    """读取模型视觉能力：管理员显式配置优先，否则按模型名启发式判断。"""
-    _studio, meta = split_model_meta(params)
-    if meta.get("supports_vision") is not None:
-        return meta.get("supports_vision") is True
-    return bool(model_name and guess_supports_vision(model_name))
 
 
 def split_model_meta(params: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:

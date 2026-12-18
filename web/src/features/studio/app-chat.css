@@ -881,6 +881,12 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  /* 助手回复右侧比输入框多留一点空白，避免正文与输入框边缘硬对齐。 */
+  padding-right: 24px;
+}
+
+@media (max-width: 640px) {
+  .ac-msg-ai { padding-right: 10px; }
 }
 
 .ac-ai-mark {

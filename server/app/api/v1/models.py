@@ -13,7 +13,6 @@ from app.core.model_params import (
     guess_supports_thinking,
     split_model_meta,
     supports_thinking,
-    supports_vision,
 )
 from app.core.secrets import decrypt_secret, encrypt_secret
 from app.core.ssrf import validate_internal_model_url
@@ -45,7 +44,6 @@ def _model_out(model: Model) -> dict:
     """构造模型视图，并派生 supports_thinking 供前端渲染深度思考开关。"""
     data = ModelOut.model_validate(model).model_dump(mode="json")
     data["supports_thinking"] = supports_thinking(model.params, model.model_name)
-    data["supports_vision"] = supports_vision(model.params, model.model_name)
     return data
 
 

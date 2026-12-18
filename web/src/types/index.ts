@@ -198,8 +198,6 @@ export interface AiModel {
   params: Record<string, unknown>;
   /** P3：是否支持深度思考（来自 params.supports_thinking）。 */
   supports_thinking?: boolean;
-  /** 是否支持视觉图片输入；用于附件图片的模型能力提示。 */
-  supports_vision?: boolean;
 }
 
 export interface TrendPoint {

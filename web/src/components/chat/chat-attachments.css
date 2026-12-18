@@ -39,17 +39,6 @@
   overflow-y: auto;
 }
 
-.chat-attach-model-hint {
-  margin: 0 1px 7px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  border: 1px solid #f3e0b9;
-  background: #fff8e8;
-  color: #8c671f;
-  font-size: 10px;
-  line-height: 1.55;
-}
-
 .chat-attach-chip {
   min-width: 0;
   max-width: 270px;
