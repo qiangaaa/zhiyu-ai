@@ -85,6 +85,7 @@ def list_sessions(
         select(Conversation).where(
             Conversation.assistant_id == assistant_id,
             Conversation.user_id == user.id,
+            Conversation.kind == conversation_service.KIND_STUDIO,
         ).order_by(Conversation.last_active_at.desc())
     ).scalars().all()
     return ok([_session_out(db, row) for row in rows])
@@ -208,6 +209,10 @@ async def chat(
     chat_service.ensure_upstream_ready(db, assistant)
     attachments = attachment_service.load_for_chat(
         db, user.id, session_id, payload.attachment_ids
+    )
+    # O17：工作室对话同样在返回流前校验阅读范围，保证接口契约是 HTTP 400。
+    attachment_service.validate_turn_request(
+        db, attachments, payload.attachment_selection, payload.attachment_continue
     )
 
     # 首条消息自动生成标题；隔天恢复时补一次压缩。

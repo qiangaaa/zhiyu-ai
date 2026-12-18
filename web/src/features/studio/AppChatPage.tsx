@@ -574,6 +574,7 @@ export function AppChatPage() {
         && pendingAttachments.some((item) => item.id === id)
       )),
     );
+    const usingDraft = raw === undefined;
     const trimmed = (raw ?? draft).trim();
     // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
     const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
@@ -607,7 +608,7 @@ export function AppChatPage() {
     delete failedRef.current[sessionId];
     delete failedAttachmentsRef.current[sessionId];
     delete failedTurnOptionsRef.current[sessionId];
-    setDraft("");
+    if (usingDraft) setDraft("");
     setFailed(null);
     textRef.current = "";
     reasoningRef.current = "";
@@ -644,6 +645,8 @@ export function AppChatPage() {
           if (streamSessionRef.current !== sessionId) return;
           const visible = () => visibleSessionIdRef.current === sessionId;
           if (event.type === "attachment_usage") {
+            // O13：后台事件只更新当前可见会话；切到其他会话后丢弃。
+            if (!visible()) return;
             setMessages((previous) => {
               let index = previous.length - 1;
               while (index >= 0 && previous[index].role !== "user") index -= 1;

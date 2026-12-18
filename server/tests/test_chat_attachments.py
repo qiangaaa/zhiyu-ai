@@ -824,3 +824,38 @@ def test_outline_returns_empty_for_image_and_legacy_attachment_without_chunks(
     assert legacy_outline.status_code == 200, legacy_outline.text
     assert legacy_outline.json()["data"]["chunks"] == []
     assert legacy_outline.json()["data"]["sections"] == []
+
+
+def test_invalid_attachment_turn_options_are_rejected_before_sse(client, attachment_env):
+    """O17：选片/继续读取冲突或越界应在建立 SSE 前返回 HTTP 400，而不是 200+error 事件。"""
+    h = attachment_env["headers"]
+    uploaded = _upload(
+        client, h, "预校验范围.txt", "用于预校验的文本内容。".encode("utf-8"), "text/plain"
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    aid = uploaded.json()["data"]["id"]
+    url = f"{GENERAL}/sessions/{attachment_env['sid']}/chat"
+
+    cases = [
+        # 同一附件既手动选片又 continue → 冲突
+        {"content": "冲突", "model_id": attachment_env["plain"], "attachment_ids": [aid],
+         "attachment_selection": {aid: [0]}, "attachment_continue": [aid]},
+        # 选中的片段索引不存在 → 应直接 400
+        {"content": "越界", "model_id": attachment_env["plain"], "attachment_ids": [aid],
+         "attachment_selection": {aid: [999999]}},
+    ]
+    for payload in cases:
+        response = client.post(url, json=payload, headers=h)
+        assert response.status_code == 400, response.text
+        assert "text/event-stream" not in response.headers.get("content-type", "")
+        assert "event:" not in response.text
+
+    image = _upload(client, h, "不可继续读取.png", TINY_PNG, "image/png")
+    assert image.status_code == 200, image.text
+    image_id = image.json()["data"]["id"]
+    response = client.post(url, json={
+        "content": "继续读取图片", "model_id": attachment_env["plain"],
+        "attachment_ids": [image_id], "attachment_continue": [image_id],
+    }, headers=h)
+    assert response.status_code == 400, response.text
+    assert "event:" not in response.text

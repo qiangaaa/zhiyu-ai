@@ -56,6 +56,28 @@ def test_create_list_rename_delete_session(client, published_assistant):
     assert client.get(f"{SESSIONS}/{sid}", headers=h).status_code == 404
 
 
+def test_history_list_excludes_general_fork_with_assistant_id(client, published_assistant):
+    """O3：通用会话 fork 可能沿用 assistant_id，但历史列表必须只列 kind='studio'。"""
+    aid, h = published_assistant
+    studio_sid = client.post(
+        f"/api/v1/assistants/{aid}/sessions", json={}, headers=h
+    ).json()["data"]["id"]
+    gen = client.app.dependency_overrides[get_db]()
+    db = next(gen)
+    try:
+        studio = db.get(Conversation, studio_sid)
+        db.add(Conversation(
+            id="o3-general-fork", user_id=studio.user_id, assistant_id=aid,
+            kind="general", title="通用 fork 不应进入工作室历史",
+        ))
+        db.commit()
+    finally:
+        db.close()
+        gen.close()
+    listing = client.get(f"/api/v1/assistants/{aid}/sessions", headers=h).json()["data"]
+    assert [item["id"] for item in listing] == [studio_sid]
+
+
 def test_session_isolated_between_users(client, published_assistant, seeded_admin):
     """跨用户访问会话 → 404。"""
     aid, h_admin = published_assistant

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.route_rules import compile_rules
-from app.models import Document, GeneralKbCategory, KnowledgeBase, User
+from app.models import GeneralKbCategory, KnowledgeBase, User
 from app.services import embedding, query_rewrite, retrieval_service
 from app.services.vector_store import SearchHit
 
@@ -72,12 +72,9 @@ def _category_by_document_title(
     kb_ids = [category.kb_id for category in categories if category.kb_id]
     if not kb_ids:
         return None
-    rows = db.execute(
-        select(Document.kb_id, Document.filename).where(Document.kb_id.in_(kb_ids))
-    ).all()
     names_by_kb: dict[str, list[str]] = {}
-    for row in rows:
-        names_by_kb.setdefault(row.kb_id, []).append(row.filename or "")
+    for kb_id in kb_ids:
+        names_by_kb[kb_id] = [name for _doc_id, name in retrieval_service.kb_document_names(db, kb_id)]
     for category in categories:
         if any(query_rewrite.document_matches_book(query, filename)
                for filename in names_by_kb.get(category.kb_id or "", [])):
@@ -184,12 +181,18 @@ async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
         if kb is None or system_id is None or kb.owner_id != system_id:
             return []
         if retrieval_service.index_is_stale(kb):
-            logger.warning(
-                "通用知识库 %s 索引已过期（建库 %s/%s，当前 %s/%s），跳过检索",
-                kb.id, kb.embedding_model, kb.embedding_dim,
-                settings.embedding_model_name, settings.embedding_dim,
-            )
-            return []
+            # O7：全部文档都重建到当前模型后自动刷新快照，避免重建后仍被空结果挡住。
+            from app.services import document_service
+
+            if document_service.refresh_kb_embedding_snapshot_if_current(db, kb.id):
+                db.commit()
+            else:
+                logger.warning(
+                    "通用知识库 %s 索引已过期（建库 %s/%s，当前 %s/%s），跳过检索",
+                    kb.id, kb.embedding_model, kb.embedding_dim,
+                    settings.embedding_model_name, settings.embedding_dim,
+                )
+                return []
         hits = await retrieval_service.search_kb_content(
             db, kb.id, result.query, settings.general_kb_top_k,
             history_queries=list(result.history_queries),
@@ -205,6 +208,19 @@ async def retrieve(db: Session, result: RouteResult) -> list[SearchHit]:
     except Exception:  # noqa: BLE001 路由失败不能影响主回答
         logger.warning("内部知识检索失败，按未命中处理", exc_info=True)
         return []
+
+
+def stale_kb_warning(db: Session, result: RouteResult) -> str | None:
+    """O7：仍处于索引过期状态时，返回可交给模型的用户可感知提示。"""
+    if result.category is None or not result.category.kb_id:
+        return None
+    kb = db.get(KnowledgeBase, result.category.kb_id)
+    if kb is None or not retrieval_service.index_is_stale(kb):
+        return None
+    return (
+        "单位内部知识库索引与当前嵌入模型不一致，暂时无法检索。"
+        "请告知用户联系管理员重新索引全部文档后再试，不要编造内部政策或流程。"
+    )
 
 
 def build_system_prompt(hits: list[SearchHit], current_time: str) -> str | None:

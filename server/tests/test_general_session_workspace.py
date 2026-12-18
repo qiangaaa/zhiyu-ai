@@ -374,7 +374,8 @@ def test_groups_create_conflict_list_counts_and_order(client, env):
     assert other_same != study
 
     groups = client.get(f"{GENERAL}/groups", headers=h).json()["data"]
-    assert [g["id"] for g in groups] == [study, work]
+    # O1：sort_order/created_at 相同时按 id ASC 稳定排序，不再依赖随机 UUID 插入顺序。
+    assert [g["id"] for g in groups] == sorted([study, work])
     assert [g["session_count"] for g in groups] == [0, 0]
     assert all({"id", "name", "sort_order", "session_count"} <= set(g) for g in groups)
 
@@ -385,7 +386,7 @@ def test_groups_create_conflict_list_counts_and_order(client, env):
     client.patch(f"{GENERAL}/sessions/{s1}", json={"group_id": study}, headers=h)
     client.patch(f"{GENERAL}/sessions/{s2}", json={"group_id": work}, headers=h)
     groups = client.get(f"{GENERAL}/groups", headers=h).json()["data"]
-    assert [(g["id"], g["session_count"]) for g in groups] == [(study, 1), (work, 1)]
+    assert {g["id"]: g["session_count"] for g in groups} == {study: 1, work: 1}
 
     # 他人只看到自己的分组，且不统计别人的会话。
     other_groups = client.get(f"{GENERAL}/groups", headers=h_other).json()["data"]

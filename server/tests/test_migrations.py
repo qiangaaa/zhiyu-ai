@@ -193,3 +193,85 @@ def test_0014_downgrade_restores_previous_schema(tmp_path, monkeypatch):
             "SELECT default_landing_page FROM user_settings WHERE user_id = 'u1'"
         )).scalar() == "chat"
     engine.dispose()
+
+
+def test_0014_to_head_data_roundtrip_documents_attachment_rollback_loss(tmp_path, monkeypatch):
+    """O2：带数据降级到 0013 再升到 head 不报错；确认破坏性丢字段/表并由 0016 清理模型图。"""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from app.core.config import settings
+    from app.models import ChatAttachment, ChatAttachmentChunk, Conversation, ConversationGroup, Message, User
+    db_path = tmp_path / "mig-roundtrip.db"
+    url = f"sqlite:///{db_path}"
+    uploads = tmp_path / "uploads"
+    monkeypatch.setattr(settings, "database_url", url)
+    monkeypatch.setattr(settings, "upload_dir", str(uploads))
+    _upgrade(url, "head")
+
+    model_image = uploads / "chat" / "u1" / "photo-model.jpg"
+    model_image.parent.mkdir(parents=True, exist_ok=True)
+    model_image.write_bytes(b"model-copy")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    engine = create_engine(url)
+    try:
+        with Session(engine) as db:
+            user = User(
+                id="u-rt", username="rt_user", display_name="往返迁移",
+                password_hash="!test!", role="member", status="active",
+            )
+            group = ConversationGroup(id="g-rt", user_id="u-rt", name="保留分组名")
+            conversation = Conversation(
+                id="c-rt", user_id="u-rt", assistant_id=None, title="往返会话",
+                kind="general", group_id="g-rt", pinned_at=now, last_active_at=now,
+            )
+            message = Message(
+                id="m-rt", conversation_id="c-rt", role="user", content="保留消息",
+                attachment_context='{"used":{}}',
+            )
+            attachment = ChatAttachment(
+                id="a-rt", user_id="u-rt", conversation_id="c-rt", message_id="m-rt",
+                filename="photo.jpg", mime_type="image/jpeg", kind="image", size=10,
+                storage_path="chat/u1/photo.jpg", model_storage_path="chat/u1/photo-model.jpg",
+                chunk_count=1, summary="旧摘要",
+            )
+            chunk = ChatAttachmentChunk(
+                id="ch-rt", attachment_id="a-rt", chunk_index=0, content="旧分片",
+                token_count=2, page_no=1, section_title="旧标题",
+            )
+            db.add_all([user, group, conversation, message, attachment, chunk])
+            db.commit()
+    finally:
+        engine.dispose()
+
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.downgrade(cfg, "0013_collab_user_blocks")
+    assert not model_image.exists()
+    engine = create_engine(url)
+    insp = inspect(engine)
+    assert "chat_attachments" not in insp.get_table_names()
+    assert "chat_attachment_chunks" not in insp.get_table_names()
+    assert "conversation_groups" not in insp.get_table_names()
+    assert "pinned_at" not in {c["name"] for c in insp.get_columns("conversations")}
+    assert "attachment_context" not in {c["name"] for c in insp.get_columns("messages")}
+    with engine.connect() as conn:
+        assert conn.execute(text("select count(*) from messages where id='m-rt'")).scalar() == 1
+    engine.dispose()
+
+    _upgrade(url, "head")
+    engine = create_engine(url)
+    insp = inspect(engine)
+    assert {"chat_attachments", "chat_attachment_chunks", "conversation_groups"} <= set(insp.get_table_names())
+    with engine.connect() as conn:
+        assert conn.execute(text("select count(*) from users where id='u-rt'")).scalar() == 1
+        assert conn.execute(text("select count(*) from conversations where id='c-rt'")).scalar() == 1
+        assert conn.execute(text("select count(*) from messages where id='m-rt'")).scalar() == 1
+        # 文档化损失：旧分组名/置顶/附件分片/摘要无法从降级后的结构恢复。
+        assert conn.execute(text("select count(*) from chat_attachments")).scalar() == 0
+        assert conn.execute(text(
+            "select group_id, pinned_at from conversations where id='c-rt'"
+        )).one() == (None, None)
+    engine.dispose()

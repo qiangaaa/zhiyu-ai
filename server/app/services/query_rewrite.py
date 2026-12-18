@@ -287,9 +287,12 @@ def rewrite(query: str, history_queries: list[str] | None = None) -> RewrittenQu
             used_history = True
 
     terms = tuple(dict.fromkeys(tokenize(text)))
+    # 本轮原文带条文号时优先用本轮，避免上一轮条文号被拼进 text 后参与 exact 直查。
+    # 只有本轮没有条文号（如“它怎么规定”）时才继承改写文本里的上一轮条号。
+    articles = article_numbers(original) or article_numbers(text)
     return RewrittenQuery(
         text=text, original=original, tags=tuple(tags), terms=terms,
-        used_history=used_history, books=book_titles(text), articles=article_numbers(text),
+        used_history=used_history, books=book_titles(text), articles=articles,
     )
 
 

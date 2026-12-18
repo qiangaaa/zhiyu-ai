@@ -5,6 +5,7 @@ Revises: 0015_chat_attachments
 """
 from alembic import op
 import sqlalchemy as sa
+from pathlib import Path
 
 from app.core.config import settings
 
@@ -46,7 +47,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """回滚：删除分片表和新增附件列。"""
+    """回滚：删除分片表/新增附件列，并清理降级后会失去引用的模型压缩图。
+
+    此降级是破坏性的：分片正文、摘要、分片数会丢失，需要先备份数据库与
+    uploads/chat 目录；模型压缩副本在降级后不再有字段引用，因此直接清理。
+    """
+    bind = op.get_bind()
+    model_paths = list(bind.execute(sa.text(
+        "select model_storage_path from chat_attachments where model_storage_path is not null"
+    )).scalars().all())
     with op.batch_alter_table("chat_attachments", schema=SCHEMA) as batch:
         batch.drop_column("model_storage_path")
         batch.drop_column("chunk_count")
@@ -55,3 +64,10 @@ def downgrade() -> None:
         "ix_chat_attachment_chunks_attachment_id", table_name="chat_attachment_chunks", schema=SCHEMA
     )
     op.drop_table("chat_attachment_chunks", schema=SCHEMA)
+    root = Path(settings.upload_dir).resolve()
+    for storage_key in model_paths:
+        if not storage_key:
+            continue
+        candidate = (root / storage_key).resolve()
+        if candidate.is_relative_to(root):
+            candidate.unlink(missing_ok=True)

@@ -1310,6 +1310,7 @@ export function ChatPage() {
         && pendingAttachments.some((item) => item.id === id)
       )),
     );
+    const usingDraft = raw === undefined;
     const trimmed = (raw ?? draft).trim();
     // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
     const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
@@ -1330,7 +1331,7 @@ export function ChatPage() {
       return;
     }
     sendingRef.current = true;
-    setDraft("");
+    if (usingDraft) setDraft("");
     setFailed(null);
     setLoadError(null);
     stickRef.current = true;
@@ -1414,6 +1415,8 @@ export function ChatPage() {
             if (streamSeqRef.current !== seq) return;
             const visible = () => visibleSessionIdRef.current === sessionId;
             if (event.type === "attachment_usage") {
+              // O13：后台流的 usage 事件只写当前可见会话，不能在切会话后写到最后一条消息。
+              if (!visible()) return;
               // 流开始时就把本轮已用/未读片段挂到最后一条用户消息上，回答完成后回读消息仍保留。
               setMessages((previous) => {
                 let index = previous.length - 1;

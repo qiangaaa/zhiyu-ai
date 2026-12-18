@@ -167,6 +167,8 @@ def test_pg_migration_and_types(pg_engine):
         message_cols = {c["name"]: c for c in insp.get_columns("messages")}
         assert "attachment_context" in message_cols
         assert message_cols["attachment_context"]["nullable"] is True
+        document_cols = {c["name"] for c in insp.get_columns("documents")}
+        assert {"embedding_model", "embedding_dim"} <= document_cols
 
     # 存量数据迁移结果：portal→chat，studio 保留。
     with pg_engine.connect() as conn:

@@ -10,6 +10,7 @@ import io
 import logging
 import mimetypes
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 from fastapi import UploadFile
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.context_budget import estimate_tokens
@@ -28,6 +30,17 @@ from app.models.base import new_id
 from app.services import parsing
 
 logger = logging.getLogger("zhiyu.attachments")
+
+# 同一路径的“引用检查 + unlink”串行化，避免两个删除事务都看到对方已被删而
+# 留下无人删除的最后一份文件；锁按路径只在进程内保留，不在删除后递归清理。
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _path_lock(storage_path: str) -> threading.Lock:
+    """取得路径级删除锁，防止同进程多线程的 check-then-unlink 竞态。"""
+    with _PATH_LOCKS_GUARD:
+        return _PATH_LOCKS.setdefault(storage_path, threading.Lock())
 
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_MESSAGE = 5
@@ -274,19 +287,29 @@ def _make_model_image_copy(original_path: Path, user_id: str, attachment_id: str
 
 
 async def save_upload(db: Session, user_id: str, upload: UploadFile) -> ChatAttachment:
-    """校验并保存单个上传文件，文本文件建立分片索引，图片生成模型压缩副本。"""
-    filename = _display_filename(upload.filename)
+    """异步入口只读取上传流；解析/压缩/落库等同步重活放到线程池执行。"""
+    content = await upload.read()
+    return await run_in_threadpool(
+        _save_upload_bytes, db, user_id, upload.filename, upload.content_type, content
+    )
+
+
+def _save_upload_bytes(
+    db: Session, user_id: str, raw_filename: str | None,
+    content_type: str | None, content: bytes,
+) -> ChatAttachment:
+    """校验并保存单个上传文件，文本建分片索引，图片生成模型压缩副本。"""
+    filename = _display_filename(raw_filename)
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTS:
         raise BizError(400, f"不支持的文件类型：{ext or '无扩展名'}")
-    content = await upload.read()
     if not content:
         raise BizError(400, f"文件为空：{filename}")
     if len(content) > MAX_ATTACHMENT_BYTES:
         raise BizError(400, f"文件过大：{filename}（单文件上限 20MB）")
     _check_magic(ext, content, filename)
 
-    mime = _mime_for(ext, upload.content_type)
+    mime = _mime_for(ext, content_type)
     kind = "image" if ext in IMAGE_EXTS else "file"
     attachment_id = new_id()
     storage_path = f"chat/{user_id}/{attachment_id}{ext}"
@@ -361,19 +384,20 @@ def _row_paths(row: ChatAttachment) -> set[str]:
 def _unlink_if_unused(db: Session, paths: set[str]) -> None:
     """只在没有其他附件记录引用同一路径时删除磁盘文件（续写共享文件保护）。"""
     for storage_path in paths:
-        still_used = db.execute(
-            select(ChatAttachment.id)
-            .where(or_(
-                ChatAttachment.storage_path == storage_path,
-                ChatAttachment.model_storage_path == storage_path,
-            ))
-            .limit(1)
-        ).first()
-        if still_used is None:
-            try:
-                _safe_path(storage_path).unlink(missing_ok=True)
-            except BizError:
-                pass
+        with _path_lock(storage_path):
+            still_used = db.execute(
+                select(ChatAttachment.id)
+                .where(or_(
+                    ChatAttachment.storage_path == storage_path,
+                    ChatAttachment.model_storage_path == storage_path,
+                ))
+                .limit(1)
+            ).first()
+            if still_used is None:
+                try:
+                    _safe_path(storage_path).unlink(missing_ok=True)
+                except BizError:
+                    pass
 
 
 def purge_stale_pending(db: Session, user_id: str) -> None:
@@ -463,12 +487,31 @@ def bind_to_message(
         if row.message_id == message_id:
             row.sort_order = index
             mapping[row.id] = row.id
-        elif row.message_id is None:
-            row.message_id = message_id
-            row.conversation_id = conversation_id
-            row.sort_order = index
-            mapping[row.id] = row.id
-        else:
+            continue
+        if row.message_id is None:
+            # O5：条件更新保证并发两条消息不会互相覆盖 message_id；
+            # 只有真正从 NULL 改成当前消息的一方获得原记录。
+            changed = db.query(ChatAttachment).filter(
+                ChatAttachment.id == row.id,
+                ChatAttachment.message_id.is_(None),
+            ).update({
+                ChatAttachment.message_id: message_id,
+                ChatAttachment.conversation_id: conversation_id,
+                ChatAttachment.sort_order: index,
+            }, synchronize_session=False)
+            if changed == 1:
+                row.message_id = message_id
+                row.conversation_id = conversation_id
+                row.sort_order = index
+                mapping[row.id] = row.id
+                continue
+            # 竞争失败：另一事务已绑定到别的消息；读取最新值后走克隆分支。
+            db.refresh(row)
+            if row.message_id == message_id:
+                row.sort_order = index
+                mapping[row.id] = row.id
+                continue
+        if row.message_id != message_id:
             clone_id = new_id()
             db.add(ChatAttachment(
                 id=clone_id,
@@ -704,6 +747,40 @@ def validate_turn_options(
         raise BizError(400, "同一附件不能同时手动选择片段和继续读取")
 
 
+def validate_turn_request(
+    db: Session,
+    rows: list[ChatAttachment] | None,
+    selections: dict[str, list[int]] | None,
+    continue_ids: list[str] | None,
+) -> None:
+    """在返回 StreamingResponse 之前校验选片范围/索引与继续读取对象，保证接口直接 400。
+
+    SSE 阶段再报 400 已经来不及改 HTTP 状态，前端只能看到 200 + error 事件。
+    """
+    selected_rows = rows or []
+    validate_turn_options(selected_rows, selections, continue_ids)
+    by_id = {row.id: row for row in selected_rows}
+    for attachment_id, indices in (selections or {}).items():
+        row = by_id[attachment_id]
+        if row.kind != "file":
+            raise BizError(400, "图片附件不支持选择片段")
+        requested = {int(item) for item in indices}
+        if not requested:
+            raise BizError(400, f"附件「{row.filename}」至少需要选择一个片段")
+        valid = set(db.execute(
+            select(ChatAttachmentChunk.chunk_index).where(
+                ChatAttachmentChunk.attachment_id == attachment_id,
+                ChatAttachmentChunk.chunk_index.in_(requested),
+            )
+        ).scalars().all())
+        if requested - valid:
+            raise BizError(400, f"附件「{row.filename}」选中的片段不存在，请重新打开目录选择")
+    for attachment_id in (continue_ids or []):
+        row = by_id[attachment_id]
+        if row.kind != "file":
+            raise BizError(400, "图片附件不支持继续读取")
+
+
 def _previous_used(
     db: Session, conversation_id: str | None, rows: list[ChatAttachment]
 ) -> dict[str, set[int]]:
@@ -736,16 +813,21 @@ def _previous_used(
     return {row.id: set(by_path.get(row.storage_path, set())) for row in rows}
 
 
-def full_read_usage(db: Session, rows: list[ChatAttachment] | None) -> dict[str, Any]:
-    """通读滚动摘要会读完全部当前文件分片，返回整份已读的使用元数据。"""
+def full_read_usage(
+    db: Session, rows: list[ChatAttachment] | None, conversation_id: str | None = None,
+) -> dict[str, Any]:
+    """按实际进入滚动摘要的分片生成使用记录；20 批截断后剩余片段仍保持未读。"""
     result = AttachmentContextResult()
     files = [row for row in (rows or []) if row.kind == "file"]
     chunks_map = chunks_by_attachments(db, [row.id for row in files])
+    _batches, used_map, _truncated = _full_read_plan(db, files, chunks_map=chunks_map)
+    previous = _previous_used(db, conversation_id, files)
     for row in files:
         chunks = chunks_map.get(row.id, [])
         indices = [chunk.chunk_index for chunk in chunks]
-        result.used[row.id] = indices
-        result.unread[row.id] = []
+        used = sorted(used_map.get(row.id, set()))
+        result.used[row.id] = used
+        result.unread[row.id] = sorted(set(indices) - previous.get(row.id, set()) - set(used))
         result.total[row.id] = len(indices)
         result.modes[row.id] = "full"
     return result.as_dict()
@@ -962,13 +1044,18 @@ def wants_full_read(query: str) -> bool:
     return any(word in text for word in _SUMMARY_WORDS) and not re.search(r"\d", text)
 
 
-def full_read_batches(db: Session, rows: list[ChatAttachment] | None) -> list[str]:
-    """把当前文件附件的分片按顺序打成通读批次，每批不超过约 6000 token。"""
-    files = [row for row in (rows or []) if row.kind == "file"]
-    chunks_map = chunks_by_attachments(db, [row.id for row in files])
+def _full_read_plan(
+    db: Session, files: list[ChatAttachment], *,
+    chunks_map: dict[str, list[ChatAttachmentChunk]] | None = None,
+) -> tuple[list[str], dict[str, set[int]], bool]:
+    """生成通读批次与实际参与的分片索引，严格在批次数上限处停止且不遗留半批。"""
+    if chunks_map is None:
+        chunks_map = chunks_by_attachments(db, [row.id for row in files])
     batches: list[str] = []
     current: list[str] = []
     current_tokens = 0
+    used_map: dict[str, set[int]] = {row.id: set() for row in files}
+    stop = False
 
     def flush() -> None:
         nonlocal current, current_tokens
@@ -980,19 +1067,32 @@ def full_read_batches(db: Session, rows: list[ChatAttachment] | None) -> list[st
     for row in files:
         chunks = chunks_map.get(row.id, [])
         for chunk in chunks:
+            if stop:
+                break
             page = f"·第 {chunk.page_no} 页" if chunk.page_no else ""
             piece = f"《{row.filename}》〔片段 {chunk.chunk_index + 1}/{len(chunks)}{page}〕\n{chunk.content}"
             cost = estimate_tokens(piece)
             if current and current_tokens + cost > FULL_READ_BATCH_TOKENS:
                 flush()
+                if len(batches) >= FULL_READ_MAX_BATCHES:
+                    stop = True
+                    break
             current.append(piece)
             current_tokens += cost
-            if len(batches) >= FULL_READ_MAX_BATCHES:
-                break
-        if len(batches) >= FULL_READ_MAX_BATCHES:
+            used_map[row.id].add(chunk.chunk_index)
+        if stop:
             break
-    flush()
-    return batches[:FULL_READ_MAX_BATCHES]
+    if not stop:
+        flush()
+    total_chunks = sum(len(chunks) for chunks in chunks_map.values())
+    truncated = sum(len(indices) for indices in used_map.values()) < total_chunks
+    return batches[:FULL_READ_MAX_BATCHES], used_map, truncated
+
+
+def full_read_batches(db: Session, rows: list[ChatAttachment] | None) -> list[str]:
+    """把当前文件附件的分片按顺序打成通读批次，每批不超过约 6000 token。"""
+    files = [row for row in (rows or []) if row.kind == "file"]
+    return _full_read_plan(db, files)[0]
 
 
 def update_file_summary(db: Session, attachment_id: str, summary: str) -> None:

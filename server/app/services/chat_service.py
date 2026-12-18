@@ -90,6 +90,21 @@ async def _rolling_full_read_summary(
     attachments: list[ChatAttachment], query: str,
 ) -> str | None:
     """对长文档分批顺序通读、逐次合并滚动摘要；任何一步失败则回退检索模式。"""
+    try:
+        return await _rolling_full_read_summary_inner(
+            db, model, base_url=base_url, api_key=api_key, params=params,
+            attachments=attachments, query=query,
+        )
+    except Exception as exc:  # noqa: BLE001 - 通读准备任何步骤失败都回退检索
+        logger.warning("附件分轮通读准备失败，回退片段检索：%s", type(exc).__name__)
+        return None
+
+
+async def _rolling_full_read_summary_inner(
+    db: Session, model: Model, *, base_url: str, api_key: str | None, params,
+    attachments: list[ChatAttachment], query: str,
+) -> str | None:
+    """实际滚动摘要流程；外层统一捕获 DB 查询/payload 构造等准备异常。"""
     batches = attachment_service.full_read_batches(db, attachments)
     if len(batches) <= 1:
         return None
@@ -330,7 +345,9 @@ def _build_messages(
     attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
-        attachment_usage = attachment_service.full_read_usage(db, attachments or [])
+        attachment_usage = attachment_service.full_read_usage(
+            db, attachments or [], conversation.id
+        )
     elif attachments:
         context_result = attachment_service.build_current_context_result(
             db, user_input, attachments, attachment_budget,
@@ -724,7 +741,9 @@ def _build_general_messages(
     attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
-        attachment_usage = attachment_service.full_read_usage(db, attachments or [])
+        attachment_usage = attachment_service.full_read_usage(
+            db, attachments or [], conversation.id
+        )
     elif attachments:
         context_result = attachment_service.build_current_context_result(
             db, user_input, attachments, attachment_budget,
@@ -815,6 +834,13 @@ async def stream_reply_general(
             ref["filename"] = doc.filename if doc else "未知文档"
         now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
         knowledge_system = general_knowledge_service.build_system_prompt(hits, now)
+    else:
+        stale_warning = general_knowledge_service.stale_kb_warning(db, route_result)
+        if stale_warning:
+            knowledge_system = (
+                "【内部知识库提示】" + stale_warning +
+                " 如果用户问题与上传附件有关，仍应优先依据附件回答。"
+            )
 
     # 先拿参数再拼上下文：max_tokens 决定输入侧历史预算（小项 3）。
     messages = _build_general_messages(

@@ -49,8 +49,8 @@ def main() -> int:
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
         check(
-            "迁移版本 0017_attachment_outline_usage",
-            ver == "0017_attachment_outline_usage", f"version={ver}",
+            "迁移版本 0018_document_embedding_snapshot",
+            ver == "0018_document_embedding_snapshot", f"version={ver}",
         )
 
         tables = set(inspect(conn).get_table_names())
@@ -155,6 +155,12 @@ def main() -> int:
             "messages 含 attachment_context 可空列",
             "attachment_context" in msg_cols and msg_cols["attachment_context"].get("nullable") is True,
             str(msg_cols.get("attachment_context", {})),
+        )
+        doc_cols = {c["name"]: c for c in insp.get_columns("documents")}
+        check(
+            "documents 含文档级嵌入模型/维度快照",
+            {"embedding_model", "embedding_dim"} <= set(doc_cols),
+            f"missing={sorted({'embedding_model', 'embedding_dim'} - set(doc_cols)) or '无'}",
         )
 
     # 事务内写后回滚：验证写权限、UUID/时间戳/文本 JSON 列

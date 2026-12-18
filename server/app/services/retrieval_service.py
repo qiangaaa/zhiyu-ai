@@ -1,4 +1,7 @@
 """检索服务：供 /retrieval/search 调试与 P2 对话复用同一套逻辑。"""
+import time
+from collections import OrderedDict
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,6 +15,60 @@ from app.services.vector_store import SearchHit, vector_store
 
 # 白名单变量：只替换这三种，禁止用户自定义模板变量造成注入。
 ALLOWED_VARIABLES = ("{用户输入}", "{知识库检索结果}", "{当前时间}")
+
+# O8：条文标题/文档名索引按 KB 缓存，不把 embedding BLOB 读进内存；
+# 文档新增、重建、删除时由 document_service 统一失效。
+_ARTICLE_INDEX: OrderedDict[str, tuple[float, list[tuple[str, str]], list[tuple]]] = OrderedDict()
+_ARTICLE_INDEX_TTL_SECONDS = 300
+_ARTICLE_INDEX_MAX_KB = 64
+
+
+def invalidate_article_index(kb_id: str | None = None) -> None:
+    """文档/知识库变更后失效条文与文件名的缓存；不传 kb_id 时全部清空。"""
+    if kb_id is None:
+        _ARTICLE_INDEX.clear()
+    else:
+        _ARTICLE_INDEX.pop(kb_id, None)
+
+
+def _load_article_index(
+    db: Session, kb_id: str,
+) -> tuple[list[tuple[str, str]], list[tuple]]:
+    """按 KB 懒加载（文档名, 分片条文标题）索引，5 分钟内复用。"""
+    entry = _ARTICLE_INDEX.get(kb_id)
+    if entry is not None and time.monotonic() - entry[0] <= _ARTICLE_INDEX_TTL_SECONDS:
+        _ARTICLE_INDEX.move_to_end(kb_id)
+        return entry[1], entry[2]
+    docs = [
+        (row.id, row.filename or "")
+        for row in db.execute(
+            select(Document.id, Document.filename).where(Document.kb_id == kb_id)
+        ).all()
+    ]
+    rows = db.execute(
+        select(
+            DocumentChunk.id, DocumentChunk.document_id, DocumentChunk.content,
+            DocumentChunk.page_no, DocumentChunk.chunk_index,
+        ).where(DocumentChunk.kb_id == kb_id)
+        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
+    ).all()
+    chunks = [
+        (
+            row.id, row.document_id, row.content, row.page_no, row.chunk_index,
+            query_rewrite.article_headings(row.content),
+        )
+        for row in rows
+    ]
+    _ARTICLE_INDEX[kb_id] = (time.monotonic(), docs, chunks)
+    _ARTICLE_INDEX.move_to_end(kb_id)
+    while len(_ARTICLE_INDEX) > _ARTICLE_INDEX_MAX_KB:
+        _ARTICLE_INDEX.popitem(last=False)
+    return docs, chunks
+
+
+def kb_document_names(db: Session, kb_id: str) -> list[tuple[str, str]]:
+    """返回缓存的（文档 ID, 文件名）列表，供书名路由避免每问扫全表。"""
+    return _load_article_index(db, kb_id)[0]
 
 
 def rrf_fuse(
@@ -85,30 +142,25 @@ def _exact_article_hits(
     wanted = set(rewritten.articles)
     if not wanted or limit <= 0:
         return []
-    docs = db.execute(
-        select(Document.id, Document.filename).where(Document.kb_id == kb_id)
-    ).all()
+    docs, chunks = _load_article_index(db, kb_id)
     matched_docs = [
         doc for doc in docs
-        if query_rewrite.document_matches_book(rewritten.text, doc.filename)
+        if query_rewrite.document_matches_book(rewritten.text, doc[1])
     ]
     # 用户明确指了书名但没有匹配文档：宁可不用直查，也不能用别的书凑数。
     if rewritten.books and not matched_docs:
         return []
     target_docs = matched_docs or docs
-    doc_ids = [doc.id for doc in target_docs]
+    doc_ids = {doc[0] for doc in target_docs}
     if not doc_ids:
         return []
-    rows = db.execute(
-        select(DocumentChunk)
-        .where(DocumentChunk.kb_id == kb_id, DocumentChunk.document_id.in_(doc_ids))
-        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
-    ).scalars().all()
     records: list[tuple[SearchHit, set[str], str, int, int]] = []
-    for row in rows:
+    for chunk_id, document_id, content, page_no, chunk_index, headings in chunks:
+        if document_id not in doc_ids:
+            continue
         # 只认行首/换行后的条文标题；正文中“依照本法第X条…”只是交叉引用。
         heading_matches = [
-            (key, offset) for key, offset in query_rewrite.article_headings(row.content)
+            (key, offset) for key, offset in headings
             if key in wanted
         ]
         found = {key for key, _offset in heading_matches}
@@ -119,15 +171,15 @@ def _exact_article_hits(
         score = min(0.99, 0.9 + 0.05 * len(found) + (0.02 if matched_docs else 0.0))
         records.append((
             SearchHit(
-                chunk_id=row.id,
-                document_id=row.document_id,
-                content=row.content,
-                page_no=row.page_no,
+                chunk_id=chunk_id,
+                document_id=document_id,
+                content=content,
+                page_no=page_no,
                 score=score,
                 score_kind="exact",
                 dense_score=None,
             ),
-            found, row.document_id, row.chunk_index, min(offset for _key, offset in heading_matches),
+            found, document_id, chunk_index, min(offset for _key, offset in heading_matches),
         ))
     # 同分不再按随机 UUID：先文档顺序、再 chunk_index、再标题所在偏移，结果稳定可复现。
     records.sort(key=lambda item: (-item[0].score, item[2], item[3], item[4]))

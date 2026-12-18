@@ -63,12 +63,14 @@ function renderMath(tex: string, displayMode: boolean, key: string): ReactNode {
 /** 解析行内标记：图片、链接、**粗体**、`代码`、模型表格里常见的 <br> 换行。 */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+?\$|<br\s*\/?>)/gi;
+  // O14/O15：行内公式需满足 Pandoc 边界：$ 后不能空白、收尾 $ 前不能空白且
+  // 后不能是数字、前面不能被反斜杠转义；$$...$$ 要先于 $...$ 匹配。
+  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\)\$(?!\s)[^$\n]+?(?<![\s\\])\$(?!\d)|<br\s*\/?>)/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
   while ((match = pattern.exec(text)) !== null) {
-    if (match.index > last) nodes.push(text.slice(last, match.index));
+    if (match.index > last) nodes.push(text.slice(last, match.index).replace(/\\\$/g, "$"));
     const token = match[0];
     if (token.startsWith("![")) {
       const image = parseImage(token);
@@ -102,7 +104,8 @@ function renderInline(text: string): ReactNode[] {
     } else if (/^<br\s*\/?>$/i.test(token)) {
       nodes.push(<br key={key++} />);
     } else if (token.startsWith("$")) {
-      nodes.push(renderMath(token.slice(1, -1), false, `math-${key++}`));
+      const delimiter = token.startsWith("$$") && token.endsWith("$$") ? 2 : 1;
+      nodes.push(renderMath(token.slice(delimiter, -delimiter), false, `math-${key++}`));
     } else if (token.startsWith("**")) {
       nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else {
@@ -110,7 +113,7 @@ function renderInline(text: string): ReactNode[] {
     }
     last = match.index + token.length;
   }
-  if (last < text.length) nodes.push(text.slice(last));
+  if (last < text.length) nodes.push(text.slice(last).replace(/\\\$/g, "$"));
   return nodes;
 }
 
@@ -237,20 +240,19 @@ export function MarkdownText({ text }: { text: string }) {
       blocks.push(renderMath(inlineBlockMath[1], true, `math-${blocks.length}`));
       continue;
     }
-    if (trimmed.startsWith("$$")) {
-      flushParagraph(); flushList();
-      const mathLines: string[] = [trimmed.slice(2)];
-      i++;
-      while (i < lines.length && !lines[i].trim().endsWith("$$")) {
-        mathLines.push(lines[i]);
-        i++;
+    if (trimmed === "$$") {
+      // O15：只有整行 $$ 才能进入跨行块模式；找不到闭合 $$ 就按普通原文处理，
+      // 不吞掉后续回答。行内 $...$ 或 $$...$$ 不会再把这里当块级公式。
+      let closingLine = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (lines[j].trim() === "$$") { closingLine = j; break; }
       }
-      if (i < lines.length) {
-        const closing = lines[i].trim();
-        mathLines.push(closing.slice(0, -2));
+      if (closingLine >= 0) {
+        flushParagraph(); flushList();
+        blocks.push(renderMath(lines.slice(i + 1, closingLine).join("\n"), true, `math-${blocks.length}`));
+        i = closingLine;
+        continue;
       }
-      blocks.push(renderMath(mathLines.join("\n"), true, `math-${blocks.length}`));
-      continue;
     }
 
     // 独立分隔线：Markdown 的 --- / *** / ___ 不应按普通段落露出原文。

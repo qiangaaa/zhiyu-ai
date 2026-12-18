@@ -122,6 +122,16 @@ def test_rewrite_anaphora_prepends_previous_query():
     assert result.original == "这个制度报销上限多少"
 
 
+def test_rewrite_prefers_current_article_over_history_article():
+    """O6：本轮明确写出的条文号优先，不能被上一轮条号混入 exact 候选。"""
+    result = rewrite(
+        "它第五百七十八条怎么规定",
+        history_queries=["《中华人民共和国民法典》第五百七十七条"],
+    )
+    assert result.articles == ("578",)
+    assert "第五百七十七条" in result.text  # 书名/指代仍可继承，但条号不参与 exact
+
+
 def test_rewrite_without_anaphora_keeps_query():
     result = rewrite("差旅制度报销上限", ["完全无关的上一轮问题"])
     assert result.text == "差旅制度报销上限"

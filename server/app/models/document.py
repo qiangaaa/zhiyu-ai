@@ -40,6 +40,9 @@ class Document(IdMixin, TimestampMixin, Base):
     page_count: Mapped[int | None] = mapped_column(Integer)
     text_page_count: Mapped[int | None] = mapped_column(Integer)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 最近一次成功嵌入该文档时使用的模型快照；旧文档为空，重建后才会刷新 KB 标记。
+    embedding_model: Mapped[str | None] = mapped_column(String(160))
+    embedding_dim: Mapped[int | None] = mapped_column(Integer)
 
 
 class DocumentChunk(IdMixin, Base):

@@ -20,29 +20,45 @@ from pathlib import Path
 SERVER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER_ROOT))
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import or_, select  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
 from app.core.database import get_session_factory  # noqa: E402
-from app.models import Document, KnowledgeBase, TaskRecord  # noqa: E402
+from app.models import Document, KnowledgeBase, TaskRecord, User  # noqa: E402
 from app.models.base import new_id  # noqa: E402
 from app.services.document_service import process_document  # noqa: E402
 
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description="原地重建知识库索引")
-    parser.add_argument("--kb", required=True, help="知识库名称（精确匹配）")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--kb", help="知识库名称（精确匹配；重名时必须加 --owner 或改用 --kb-id）")
+    target.add_argument("--kb-id", help="知识库 ID（唯一，推荐）")
+    parser.add_argument("--owner", help="知识库所有者用户名或用户 ID，用于重名时消歧")
     parser.add_argument("--limit", type=int, default=0, help="只重建前 N 篇（0=全部）")
     args = parser.parse_args()
 
     factory = get_session_factory()
     with factory() as db:
-        kb = db.execute(
-            select(KnowledgeBase).where(KnowledgeBase.name == args.kb)
-        ).scalar_one_or_none()
-        if kb is None:
-            print(f"知识库不存在：{args.kb}")
+        stmt = select(KnowledgeBase)
+        if args.kb_id:
+            stmt = stmt.where(KnowledgeBase.id == args.kb_id)
+        else:
+            stmt = stmt.where(KnowledgeBase.name == args.kb)
+            if args.owner:
+                stmt = stmt.join(User, User.id == KnowledgeBase.owner_id).where(
+                    or_(User.username == args.owner, User.id == args.owner)
+                )
+        candidates = db.execute(stmt).scalars().all()
+        if not candidates:
+            print(f"知识库不存在：{args.kb_id or args.kb}")
             return 1
+        if len(candidates) > 1:
+            print("匹配到多个同名知识库，请用 --kb-id 或 --owner 消歧：")
+            for candidate in candidates:
+                print(f"  {candidate.id}  {candidate.name}  owner={candidate.owner_id}")
+            return 1
+        kb = candidates[0]
         docs = db.execute(
             select(Document).where(Document.kb_id == kb.id).order_by(Document.filename)
         ).scalars().all()

@@ -99,7 +99,11 @@ def _session_order() -> tuple:
     排序的差异（SQLite/PG/达梦对 NULL 与布尔排序行为不同）。
     """
     pinned_rank = case((Conversation.pinned_at.is_(None), 1), else_=0)
-    return (pinned_rank, Conversation.pinned_at.desc(), Conversation.last_active_at.desc())
+    # 同一批置顶共用一个 now；秒级/数据库精度下需追求可复现，末尾追加主键。
+    return (
+        pinned_rank, Conversation.pinned_at.desc(),
+        Conversation.last_active_at.desc(), Conversation.id.asc(),
+    )
 
 
 @router.post("/sessions")
@@ -152,7 +156,10 @@ def list_groups(db: Session = Depends(get_db), user: User = Depends(get_current_
     rows = db.execute(
         select(ConversationGroup, session_count.label("session_count"))
         .where(ConversationGroup.user_id == user.id)
-        .order_by(ConversationGroup.sort_order.asc(), ConversationGroup.created_at.asc())
+        .order_by(
+            ConversationGroup.sort_order.asc(), ConversationGroup.created_at.asc(),
+            ConversationGroup.id.asc(),
+        )
     ).all()
     result = []
     for group, count in rows:
@@ -617,6 +624,10 @@ async def chat(
     chat_service.ensure_thinking_supported(model, payload.enable_thinking)
     attachments = attachment_service.load_for_chat(
         db, user.id, session_id, payload.attachment_ids
+    )
+    # O17：在返回 StreamingResponse 前完成阅读范围校验；非法请求应直接 HTTP 400。
+    attachment_service.validate_turn_request(
+        db, attachments, payload.attachment_selection, payload.attachment_continue
     )
 
     if conversation.title == "新对话":

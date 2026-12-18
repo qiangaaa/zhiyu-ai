@@ -11,6 +11,8 @@ export function useChatAttachmentDraft() {
   const [items, setItems] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const uploadingRef = useRef(false);
+  /** 草稿生命周期代号：clear（切应用/新建/发送）后，在途上传结果必须丢弃。 */
+  const generationRef = useRef(0);
 
   /** 选择/粘贴/拖入的文件逐个上传，成功后按选择顺序追加到草稿。 */
   const addFiles = useCallback(async (incoming: FileList | File[]) => {
@@ -29,13 +31,20 @@ export function useChatAttachmentDraft() {
       toast(`每条消息最多上传 ${MAX_ATTACHMENTS} 个附件，已保留前 ${remaining} 个`);
     }
     const accepted = files.slice(0, remaining);
+    const generation = generationRef.current;
     uploadingRef.current = true;
     setUploading(true);
     const uploaded: ChatAttachment[] = [];
     try {
       for (const file of accepted) {
         try {
-          uploaded.push(await attachmentApi.upload(file));
+          const item = await attachmentApi.upload(file);
+          if (generationRef.current !== generation) {
+            // 上传期间草稿已被清空/切换应用：丢弃结果并尽力回收已经上传的待发送附件。
+            void attachmentApi.remove(item.id).catch(() => undefined);
+            break;
+          }
+          uploaded.push(item);
         } catch (error) {
           toast(error instanceof Error ? error.message : `附件上传失败：${file.name}`);
         }
@@ -43,7 +52,11 @@ export function useChatAttachmentDraft() {
     } finally {
       uploadingRef.current = false;
       setUploading(false);
-      if (uploaded.length > 0) setItems((previous) => [...previous, ...uploaded]);
+      if (generationRef.current === generation) {
+        if (uploaded.length > 0) setItems((previous) => [...previous, ...uploaded]);
+      } else {
+        for (const item of uploaded) void attachmentApi.remove(item.id).catch(() => undefined);
+      }
     }
   }, [items.length, toast]);
 
@@ -53,8 +66,11 @@ export function useChatAttachmentDraft() {
     void attachmentApi.remove(id).catch(() => undefined);
   }, []);
 
-  /** 发送成功后清空草稿（附件已在后端绑定到用户消息，不需要删除）。 */
-  const clear = useCallback(() => setItems([]), []);
+  /** 发送成功/切换应用时清空草稿并作废所有在途上传，防止旧应用结果回填新草稿。 */
+  const clear = useCallback(() => {
+    generationRef.current += 1;
+    setItems([]);
+  }, []);
 
   /** 把已发送消息中的附件重新加入草稿：用于在旧文档上手动选片后继续追问。 */
   const addExisting = useCallback((attachment: ChatAttachment) => {

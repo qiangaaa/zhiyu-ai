@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.responses import BizError
 from app.models import Document, DocumentChunk, KnowledgeBase, TaskRecord
 from app.models.base import new_id
-from app.services import embedding, notification_service, parsing
+from app.services import embedding, notification_service, parsing, retrieval_service
 from app.services.keyword_store import keyword_store
 from app.services.vector_store import encode_vector, vector_store
 
@@ -24,6 +24,31 @@ def _warm_cache(kb_id: str, bind) -> None:
             vector_store.warm(warm_db, kb_id)
     except Exception:  # noqa: BLE001 中文注释由上一行提供
         logger.warning("vector cache warm failed for kb=%s", kb_id, exc_info=True)
+
+
+def refresh_kb_embedding_snapshot_if_current(db: Session, kb_id: str) -> bool:
+    """当该知识库全部 ready 文档都已用当前嵌入模型重建时，刷新 KB 的快照标记。
+
+    只重建部分文档时保持旧标记，避免把新旧嵌入向量混在同一 KB 却当作可用索引。
+    """
+    kb = db.get(KnowledgeBase, kb_id)
+    if kb is None:
+        return False
+    rows = db.execute(
+        select(Document.embedding_model, Document.embedding_dim).where(
+            Document.kb_id == kb_id, Document.status == "ready",
+        )
+    ).all()
+    if not rows or any(
+        model != settings.embedding_model_name or dim != settings.embedding_dim
+        for model, dim in rows
+    ):
+        return False
+    if kb.embedding_model != settings.embedding_model_name or kb.embedding_dim != settings.embedding_dim:
+        kb.embedding_model = settings.embedding_model_name
+        kb.embedding_dim = settings.embedding_dim
+        db.flush()
+    return True
 
 
 def _user_facing_error(exc: Exception) -> str:
@@ -117,13 +142,17 @@ async def process_document(db: Session, doc_id: str, task_id: str) -> None:
                 embedding=encode_vector(vec),
             ))
         doc.chunk_count = len(chunks)
+        doc.embedding_model = settings.embedding_model_name
+        doc.embedding_dim = settings.embedding_dim
         doc.status = "ready"
         doc.error_msg = None
         task.status = "success"
         task.progress = 100
         vector_store.invalidate(doc.kb_id)
         keyword_store.invalidate(doc.kb_id)
+        retrieval_service.invalidate_article_index(doc.kb_id)
         _recompute_kb_stats(db, doc.kb_id)
+        refresh_kb_embedding_snapshot_if_current(db, doc.kb_id)
         db.commit()
         # O-02：在事件循环外预热缓存，让首次检索不必承担
         # 冷加载开销；预热失败不影响主流程。
@@ -172,8 +201,10 @@ def delete_document(db: Session, doc: Document) -> None:
     db.delete(doc)
     db.flush()
     _recompute_kb_stats(db, kb_id)
+    refresh_kb_embedding_snapshot_if_current(db, kb_id)
     vector_store.invalidate(kb_id)
     keyword_store.invalidate(kb_id)
+    retrieval_service.invalidate_article_index(kb_id)
 
 
 def delete_knowledge_base(db: Session, kb: KnowledgeBase) -> list[str]:
@@ -192,4 +223,5 @@ def delete_knowledge_base(db: Session, kb: KnowledgeBase) -> list[str]:
     db.delete(kb)
     vector_store.invalidate(kb_id)
     keyword_store.invalidate(kb_id)
+    retrieval_service.invalidate_article_index(kb_id)
     return paths
