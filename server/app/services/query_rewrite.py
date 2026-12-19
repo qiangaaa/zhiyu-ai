@@ -66,10 +66,12 @@ _ARTICLE_RE = re.compile(
 # 条文标题只认行首/换行后的“第X条[之一]”且后面必须是空白或常见标点；
 # 正文里的“依照本法第X条…”只是交叉引用，不能算同一条文命中。
 _ARTICLE_HEADING_RE = re.compile(
-    # X3：兼容知识库结构化前缀“文件名 > 章节”、Markdown #/** 标题以及括号类标点。
-    r"(?m)^(?:[^\n]* > )?[ \t#*]*第[ \t]*([零〇一二两三四五六七八九十百千万\d]+)[ \t]*条"
+    # X3：兼容 Markdown 标题/引用/列表、加粗、括号包裹与常见标点；
+    # 结构化 chunk 的“文件名 > 章节”前缀在 article_headings 里仅对首行单独处理。
+    r"(?m)^[ \t]*(?:#{1,6}[ \t]*|>[ \t]*|[-*+][ \t]+)?(?:[（(][ \t]*)?(?:\*\*)?[ \t]*"
+    r"第[ \t]*([零〇一二两三四五六七八九十百千万\d]+)[ \t]*条"
     r"(?:[ \t]*之[ \t]*([零〇一二三四五六七八九十百千万\d]+))?"
-    r"(?=[ \t:：、.．（）(【\[《「『“\"*]|$)"
+    r"(?=[ \t:：、.．，,（）()【\[《「『“\"*]|$)"
 )
 # 这些文件名片段太泛，未加书名号时不能仅凭子串命中就抢路由。
 _GENERIC_BOOK_NAMES = frozenset({"制度", "手册", "规定", "办法", "通知", "指南", "说明", "文档"})
@@ -146,10 +148,25 @@ def article_headings(text: str) -> tuple[tuple[str, int], ...]:
     用于知识库内容和元数据加权，排除正文里的“依照本法第X条”交叉引用。
     """
     headings: list[tuple[str, int]] = []
-    for match in _ARTICLE_HEADING_RE.finditer(_article_source(text)):
+    source = _article_source(text)
+    for match in _ARTICLE_HEADING_RE.finditer(source):
         key = _article_key(match)
         if key:
             headings.append((key, match.start()))
+    # X3：仅处理第一行的结构化前缀（doc > section > 标题），正文任意 A > 第X条 不再误命中。
+    first_line_end = source.find("\n")
+    first_line = source if first_line_end < 0 else source[:first_line_end]
+    first_segment = first_line.split(" > ", 1)[0].strip()
+    # 结构化 KB 前缀来自 doc.filename，第一段应像带扩展名的文件名；
+    # 普通正文首行“说明 A > 第X条”不能再被当作结构化前缀。
+    if " > " in first_line and re.search(r"\.[A-Za-z0-9]{1,10}$", first_segment):
+        section_title = first_line.rsplit(" > ", 1)[1]
+        section_offset = len(first_line) - len(section_title)
+        for match in _ARTICLE_HEADING_RE.finditer(section_title):
+            key = _article_key(match)
+            if key:
+                headings.append((key, section_offset + match.start()))
+    headings.sort(key=lambda item: item[1])
     return tuple(headings)
 
 
@@ -157,12 +174,15 @@ _LEGAL_INTENT_TERMS = (
     "法规", "法律", "法条", "法典", "司法解释", "判决", "合同编", "合同法",
     "劳动法", "刑法", "民法", "宪法", "行政法", "诉讼法", "治安管理",
 )
+_NAMED_RULE_RE = re.compile(r"(?:中华人民共和国)?[\u4e00-\u9fff]{4,}(?:条例|办法|规定|细则|章程)")
 
 
 def is_legal_reference_query(text: str) -> bool:
     """S5：判断查询是否有明确书名/法规意图，供 exact 候选是否豁免拒答阈值使用。"""
     normalized = normalize(text or "")
     if book_titles(normalized):
+        return True
+    if _NAMED_RULE_RE.search(normalized):
         return True
     return any(term in normalized for term in _LEGAL_INTENT_TERMS)
 

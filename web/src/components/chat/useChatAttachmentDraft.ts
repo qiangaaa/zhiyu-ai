@@ -84,8 +84,15 @@ export function useChatAttachmentDraft() {
     void attachmentApi.remove(id).catch(() => undefined);
   }, []);
 
-  /** 发送成功/切换应用时清空草稿并作废所有在途上传，防止旧应用结果回填新草稿。 */
+  /** N1：发送成功只清本地草稿，不 DELETE 服务端附件（它们即将/已经绑定到消息）。 */
   const clear = useCallback(() => {
+    generationRef.current += 1;
+    itemsRef.current = [];
+    setItems([]);
+  }, []);
+
+  /** 真正丢弃草稿（切应用/离开/放弃）时才回收尚未发送的服务端附件。 */
+  const discard = useCallback(() => {
     generationRef.current += 1;
     const stale = itemsRef.current;
     itemsRef.current = [];
@@ -103,5 +110,5 @@ export function useChatAttachmentDraft() {
     setItems((previous) => [...previous, attachment]);
   }, [items, toast]);
 
-  return { items, uploading, addFiles, addExisting, remove, clear };
+  return { items, uploading, addFiles, addExisting, remove, clear, discard };
 }

@@ -13,7 +13,9 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+
+from app.models.document import Document
 from sqlalchemy.orm import Session
 
 from app.models.document import DocumentChunk
@@ -97,6 +99,7 @@ class _Bm25Entry:
     df: Counter = field(default_factory=Counter)
     avgdl: float = 0.0
     loaded_at: float = 0.0
+    version: tuple = ()
 
 
 class KeywordStore:
@@ -114,9 +117,14 @@ class KeywordStore:
         self._cache.pop(kb_id, None)
 
     def _load(self, db: Session, kb_id: str) -> _Bm25Entry | None:
+        row = db.execute(
+            select(func.count(Document.id), func.max(Document.updated_at))
+            .where(Document.kb_id == kb_id)
+        ).one()
+        version = (int(row[0] or 0), row[1])
         entry = self._cache.get(kb_id)
         if entry is not None:
-            if time.monotonic() - entry.loaded_at <= self.TTL_SECONDS:
+            if time.monotonic() - entry.loaded_at <= self.TTL_SECONDS and entry.version == version:
                 self._cache.move_to_end(kb_id)
                 return entry
             self._cache.pop(kb_id, None)
@@ -151,6 +159,7 @@ class KeywordStore:
             df=df,
             avgdl=total_len / len(rows) if rows else 0.0,
             loaded_at=time.monotonic(),
+            version=version,
         )
         self._cache[kb_id] = entry
         self._cache.move_to_end(kb_id)

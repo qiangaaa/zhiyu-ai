@@ -36,17 +36,19 @@ def refresh_kb_embedding_snapshot_if_current(db: Session, kb_id: str) -> bool:
         return False
     rows = db.execute(
         select(
-            Document.status, Document.embedding_model,
-            Document.embedding_dim, Document.chunk_count,
+            Document.id, Document.status, Document.embedding_model,
+            Document.embedding_dim,
         ).where(Document.kb_id == kb_id)
     ).all()
-    if not rows or not any(status == "ready" for status, _model, _dim, _chunks in rows):
+    if not rows or not any(status == "ready" for _id, status, _model, _dim in rows):
         return False
-    for status, model, dim, chunk_count in rows:
-        # X2：失败/在途文档若仍保留旧分片，不能被“只看 ready”的快照刷新放行。
-        if status in {"uploading", "parsing", "chunking", "embedding"}:
-            return False
-        if (status == "ready" or (chunk_count or 0) > 0) and (
+    # N3：以实际 document_chunks 行判定“仍持分片”，不再用 chunk_count 代理或
+    # 无条件阻断无分片在途文档；孤儿在途无分片不会永久拖住 KB，持旧分片才会阻断。
+    chunk_doc_ids = set(db.execute(
+        select(DocumentChunk.document_id).where(DocumentChunk.kb_id == kb_id).distinct()
+    ).scalars().all())
+    for doc_id, status, model, dim in rows:
+        if (status == "ready" or doc_id in chunk_doc_ids) and (
             model != settings.embedding_model_name or dim != settings.embedding_dim
         ):
             return False

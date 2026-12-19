@@ -19,3 +19,4 @@ class ChatAttachmentOut(BaseModel):
     # 历史摘要与文档分片数（前端仅做展示/提示）。
     summary: str = ""
     chunk_count: int = 0
+    content_key: str = ""

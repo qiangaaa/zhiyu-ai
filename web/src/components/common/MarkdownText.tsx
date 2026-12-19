@@ -91,8 +91,9 @@ function renderInline(text: string): ReactNode[] {
   while ((match = pattern.exec(text)) !== null) {
     const token = match[0];
     if (token.startsWith("$") && !isValidMathToken(text, match.index, token)) {
-      // 非法候选可能吞掉了后面的有效公式起点；只前进一个字符继续扫描。
-      pattern.lastIndex = match.index + 1;
+      // 非法 $$...$$ 的结尾 $$ 不能再次当起点被重配；跳过整个候选。
+      // 单 $ 候选仍只前进一个字符，避免把可能作为有效公式开头的 $ 跳过。
+      pattern.lastIndex = token.startsWith("$$") ? match.index + token.length : match.index + 1;
       continue;
     }
     if (match.index > last) nodes.push(text.slice(last, match.index).replace(/\\\$/g, "$"));
@@ -141,6 +142,30 @@ function renderInline(text: string): ReactNode[] {
   return nodes;
 }
 
+/** N2：判断表格 row 的 index 处 $ 是否能开启合法数学片段；货币孤立 $ 返回 null。 */
+function tableMathStart(row: string, index: number): "$" | "$$" | null {
+  if (row[index] !== "$") return null;
+  const doubleDollar = row[index + 1] === "$";
+  if (doubleDollar) {
+    for (let j = index + 2; j + 1 < row.length; j += 1) {
+      if (row[j] === "$" && row[j + 1] === "$" && row.slice(index + 2, j).trim()) return "$$";
+    }
+    return null;
+  }
+  const next = row[index + 1];
+  if (!next || /\s/.test(next)) return null;
+  for (let j = index + 1; j < row.length; j += 1) {
+    if (row[j] !== "$") continue;
+    let slashes = 0;
+    for (let k = j - 1; k >= 0 && row[k] === "\\"; k -= 1) slashes += 1;
+    if (slashes % 2 === 1) continue;
+    if (/\s/.test(row[j - 1])) continue;
+    if (j + 1 < row.length && /\d/.test(row[j + 1])) continue;
+    return j > index + 1 ? "$" : null;
+  }
+  return null;
+}
+
 function splitTableRow(line: string): string[] {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
@@ -160,8 +185,14 @@ function splitTableRow(line: string): string[] {
       continue;
     }
     if (char === "\\") {
-      buffer += char;
-      escaped = true;
+      if (!inCode && !mathDelimiter && row[index + 1] === "|") {
+        // N2：仅在数学/代码外把转义 \| 还原为字面竖线；数学里的 \| 保留给 KaTeX。
+        buffer += "|";
+        index += 1;
+      } else {
+        buffer += char;
+        escaped = true;
+      }
       continue;
     }
     if (char === "`" && !mathDelimiter) {
@@ -172,15 +203,25 @@ function splitTableRow(line: string): string[] {
     if (!inCode && char === "$") {
       const doubleDollar = row[index + 1] === "$";
       if (!mathDelimiter) {
-        mathDelimiter = doubleDollar ? "$$" : "$";
+        const opening = tableMathStart(row, index);
+        if (!opening) {
+          buffer += char;
+          continue;
+        }
+        mathDelimiter = opening;
         buffer += doubleDollar ? "$$" : "$";
         if (doubleDollar) index += 1;
         continue;
       }
       if (mathDelimiter === "$" || (mathDelimiter === "$$" && doubleDollar)) {
+        const closingDelimiter = mathDelimiter;
         mathDelimiter = null;
-        buffer += mathDelimiter === "$$" ? "$$" : char;
-        if (doubleDollar) { buffer += "$"; index += 1; }
+        if (closingDelimiter === "$$") {
+          buffer += "$$";
+          index += 1;
+        } else {
+          buffer += "$";
+        }
         continue;
       }
     }
@@ -195,7 +236,7 @@ function splitTableRow(line: string): string[] {
   // 容忍模型在行尾多写一个 |（|a|b||）或行首多写 |。
   while (cells.length > 0 && cells[0] === "") cells.shift();
   while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
-  return cells.map((cell) => cell.replace(/\\\|/g, "|"));
+  return cells;
 }
 
 /** 兼容标准 GFM 分隔行，以及模型常见的 :--: / 空格 / 全角横线写法。 */

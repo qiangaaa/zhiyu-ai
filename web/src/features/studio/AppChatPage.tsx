@@ -200,6 +200,7 @@ export function AppChatPage() {
     addExisting: addExistingAttachment,
     remove: removeAttachment,
     clear: clearAttachments,
+    discard: discardAttachments,
   } = useChatAttachmentDraft();
   const {
     selections: attachmentSelections,
@@ -455,9 +456,11 @@ export function AppChatPage() {
     setCurrent(null);
     setMessages([]);
     setDraft("");
-    clearAttachments();
+    discardAttachments();
     // Y12：切应用时重置旧应用的手动选片状态，避免附件 ID 跨应用串用。
     clearAttachmentSelections();
+    // v1.3 建议：切应用同时关闭旧应用的文件详情/阅读范围弹窗，避免残留旧附件状态。
+    closeAttachmentDocument();
     setSearch("");
     setMenu(null);
     setRenameTarget(null);
@@ -513,7 +516,7 @@ export function AppChatPage() {
     } finally {
       if (token === loadTokenRef.current) setLoading(false);
     }
-  }, [appId, clearAttachmentSelections, clearAttachments, resetStream, toast]);
+  }, [appId, clearAttachmentSelections, closeAttachmentDocument, discardAttachments, resetStream, toast]);
 
   /** 打开历史会话：保留后台流，只切换可见流式状态并加载该会话消息。 */
   const openSession = async (session: ChatSession) => {
@@ -529,7 +532,8 @@ export function AppChatPage() {
     setMenu(null);
     stickRef.current = true;
     await loadMessages(session.id);
-    void refreshSessions();
+    // 复审建议：loadMessages 会再次递增序号；只有仍是本次会话且未被后续打开操作取代时刷新。
+    if (visibleSessionIdRef.current === session.id) void refreshSessions(messagesReqRef.current);
   };
 
   /** 新建应用会话（仅已发布可用）：创建成功后清空消息、选中新会话并刷新历史列。 */
@@ -782,6 +786,14 @@ export function AppChatPage() {
   const applyAttachmentDocumentSelection = (indices: number[]) => {
     if (!browserAttachment) return;
     if (indices.length > 0) {
+      // 复审建议：工作室旧选片弹窗与通用 rail 一样，草稿满 5 个时不得只写 selection。
+      if (
+        attachments.length >= 5
+        && !attachments.some((item) => item.id === browserAttachment.id)
+      ) {
+        toast("输入框已有 5 个附件，请先移除一个再加入该文件");
+        return;
+      }
       setAttachmentSelection(browserAttachment.id, indices);
       addExistingAttachment(browserAttachment);
     } else {

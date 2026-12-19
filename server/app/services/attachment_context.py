@@ -1,6 +1,5 @@
 """对话附件上下文层：序列化/目录、按预算选片、手动/继续读取模式、提示拼装与摘要回写。"""
 import base64
-import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,7 +47,7 @@ def serialize(row: ChatAttachment) -> dict[str, Any]:
         "summary": row.summary or "",
         "chunk_count": row.chunk_count or 0,
         # P3-1：克隆附件共享同一 storage_path，用不可逆短哈希作为前端稳定文件身份。
-        "content_key": hashlib.sha256(row.storage_path.encode("utf-8")).hexdigest()[:16],
+        "content_key": row.content_key,
     }
 
 

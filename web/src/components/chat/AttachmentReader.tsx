@@ -90,6 +90,15 @@ export function AttachmentDocumentDialog({
     };
   }, []);
 
+  useEffect(() => {
+    /** v1.3 建议：即使焦点暂时不在 dialog 内，Escape 也能关闭当前附件阅读弹窗。 */
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   /** S13：Escape 仅在对话框获得焦点时响应；Tab/Shift+Tab 在对话框内循环。 */
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -111,6 +120,11 @@ export function AttachmentDocumentDialog({
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     const activeEl = document.activeElement;
+    if (activeEl === dialog) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
     if (event.shiftKey && (activeEl === first || !dialog.contains(activeEl))) {
       event.preventDefault();
       last.focus();

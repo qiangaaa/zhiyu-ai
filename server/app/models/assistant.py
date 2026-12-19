@@ -1,4 +1,5 @@
 """P2 ORM：应用、会话与分组、消息、摘要与引用七张表。"""
+import hashlib
 from datetime import datetime
 
 from sqlalchemy import (
@@ -147,6 +148,11 @@ class ChatAttachment(IdMixin, Base):
     kind 为 image/file；extracted_text 仅供服务端构造模型上下文，不进入公开响应。
     storage_path 是相对 uploads 根目录的键，不能暴露给前端。
     """
+
+    @property
+    def content_key(self) -> str:
+        """由共享存储路径派生的稳定文件身份；克隆记录新 ID 仍保持一致。"""
+        return hashlib.sha256((self.storage_path or "").encode("utf-8")).hexdigest()[:16]
 
     __tablename__ = "chat_attachments"
 

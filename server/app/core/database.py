@@ -49,22 +49,20 @@ def get_engine():
                 cursor.close()
         elif settings.is_postgres:
             try:
-                _engine = create_engine(settings.database_url, pool_pre_ping=True)
+                # N4：通过 libpq options 在每条新连接建立时固定时区；连接事件里
+                # 执行 SET TIME ZONE 会开启事务，归还连接池 rollback 后被重置。
+                pg_connect_args = (
+                    {"options": f"-c timezone={settings.pg_timezone}"}
+                    if settings.pg_timezone else {}
+                )
+                _engine = create_engine(
+                    settings.database_url, pool_pre_ping=True, connect_args=pg_connect_args
+                )
             except (NoSuchModuleError, ImportError) as exc:
                 raise RuntimeError(
                     "PostgreSQL 驱动未安装。请先 pip install 'psycopg[binary]'（psycopg 3）。"
                 ) from exc
 
-            # PG 的 now() 是 timestamptz，库里统一存 UTC-naive；会话时区不固定
-            # 会让 server_default 随机器时区漂移（达梦 D7 同类问题）。
-            if settings.pg_timezone:
-                timezone = settings.pg_timezone
-
-                @event.listens_for(_engine, "connect")
-                def _pg_timezone(dbapi_connection, _connection_record):
-                    cursor = dbapi_connection.cursor()
-                    cursor.execute(f"SET TIME ZONE '{timezone}'")
-                    cursor.close()
         else:
             # 达梦：驱动不在 PyPI，需从安装介质获取。
             try:

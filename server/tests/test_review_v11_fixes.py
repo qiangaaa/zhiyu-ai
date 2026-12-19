@@ -1,13 +1,16 @@
 """审查报告 v1.1 复审回归：X1-X5/X3、Y8 等修复验证。"""
 import asyncio
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import ChatAttachment, Conversation, Document, KnowledgeBase, Message
+from app.models import ChatAttachment, Conversation, Document, DocumentChunk, KnowledgeBase, Message
+from app.schemas.attachment import ChatAttachmentOut
 from app.services import (
     attachment_service,
+    attachment_storage,
     chat_service,
     document_service,
     query_rewrite,
@@ -83,10 +86,40 @@ def test_x2_failed_document_with_old_chunks_keeps_kb_stale(client, seeded_admin)
             status="failed", chunk_count=2,
             embedding_model="old-model", embedding_dim=settings.embedding_dim,
         )
-        db.add_all([kb, ready_doc, failed_doc])
+        failed_chunk = DocumentChunk(
+            id="x2-chunk", document_id="x2-failed", kb_id="x2-kb",
+            chunk_index=0, content="旧分片", token_count=4,
+        )
+        db.add_all([kb, ready_doc, failed_doc, failed_chunk])
         db.commit()
         assert document_service.refresh_kb_embedding_snapshot_if_current(db, "x2-kb") is False
         assert db.get(KnowledgeBase, "x2-kb").embedding_model == "old-model"
+    finally:
+        db.close()
+        gen.close()
+
+
+def test_n3_inflight_orphan_without_chunks_does_not_block_snapshot(client, seeded_admin):
+    """N3：无实际分片的在途/孤儿文档不应永久拖住 KB；全部持分片文档当前模型即可刷新。"""
+    db, gen = _db(client)
+    try:
+        kb = KnowledgeBase(
+            id="n3-kb", owner_id=seeded_admin["id"], name="N3孤儿在途",
+            embedding_model="old-model", embedding_dim=settings.embedding_dim,
+        )
+        ready_doc = Document(
+            id="n3-ready", kb_id="n3-kb", filename="当前文档.txt", storage_path="kb/n3-ready.txt",
+            status="ready", chunk_count=1,
+            embedding_model=settings.embedding_model_name, embedding_dim=settings.embedding_dim,
+        )
+        orphan = Document(
+            id="n3-orphan", kb_id="n3-kb", filename="中途取消.txt", storage_path="kb/n3-orphan.txt",
+            status="embedding", chunk_count=0, embedding_model=None,
+        )
+        db.add_all([kb, ready_doc, orphan])
+        db.commit()
+        assert document_service.refresh_kb_embedding_snapshot_if_current(db, "n3-kb") is True
+        assert db.get(KnowledgeBase, "n3-kb").embedding_model == settings.embedding_model_name
     finally:
         db.close()
         gen.close()
@@ -98,6 +131,12 @@ def test_x3_article_headings_structured_prefix_markdown_and_brackets():
     assert [key for key, _ in query_rewrite.article_headings("第一条（适用范围）\n正文")] == ["1"]
     assert [key for key, _ in query_rewrite.article_headings("# 第五百七十七条 合同解除。\n正文")] == ["577"]
     assert [key for key, _ in query_rewrite.article_headings("**第一条** 合同解除。")] == ["1"]
+    assert [key for key, _ in query_rewrite.article_headings("- 第一条 合同解除。")] == ["1"]
+    assert [key for key, _ in query_rewrite.article_headings("> 第一条 合同解除。")] == ["1"]
+    assert [key for key, _ in query_rewrite.article_headings("（第一条）合同解除。")] == ["1"]
+    assert [key for key, _ in query_rewrite.article_headings("第一条，合同解除。")] == ["1"]
+    # 正文里任意 A > 第X条 不再因为旧过宽前缀误命中。
+    assert query_rewrite.article_headings("说明 A > 第五百七十七条 合同解除。") == ()
     assert query_rewrite.article_headings("当事人依照本法第五百七十七条规定处理。") == ()
 
 
@@ -155,4 +194,36 @@ def test_y8_generic_terms_do_not_trigger_legal_exact_exemption():
     assert query_rewrite.is_legal_reference_query("这个办法第一条建议是什么") is False
     assert query_rewrite.is_legal_reference_query("按规定第一条怎么处理") is False
     assert query_rewrite.is_legal_reference_query("《物业管理条例》第一条") is True
+    assert query_rewrite.is_legal_reference_query("物业管理条例第一条") is True
     assert query_rewrite.is_legal_reference_query("劳动合同法第五十条") is True
+
+
+def test_y3_exact_actual_chunk_cap_is_not_marked_truncated(monkeypatch):
+    """Y3 off-by-one：恰好达到实际子片上限且无更多片段时 truncated 必须为 False。"""
+    monkeypatch.setattr(attachment_storage, "MAX_ATTACHMENT_INDEXED_CHUNKS", 1)
+    single = [SimpleNamespace(text="# 标题一\n内容。", page_no=1)]
+    chunks, truncated = attachment_storage._build_chunks_with_meta(single, "single.txt")
+    assert len(chunks) == 1
+    assert truncated is False
+    two = [SimpleNamespace(text="# 标题一\n内容。\n# 标题二\n更多内容。", page_no=1)]
+    chunks, truncated = attachment_storage._build_chunks_with_meta(two, "two.txt")
+    assert len(chunks) == 1
+    assert truncated is True
+
+
+def test_content_key_is_shared_by_clone_and_chat_attachment_out():
+    """P3-1 复审：ChatAttachmentOut 也暴露由 storage_path 派生的稳定 content_key。"""
+    row = ChatAttachment(
+        id="content-key-row", user_id="u", conversation_id="c", message_id=None,
+        filename="同名.txt", mime_type="text/plain", kind="file", size=1,
+        storage_path="chat/shared/same.txt", summary="", chunk_count=0,
+    )
+    clone = ChatAttachment(
+        id="content-key-clone", user_id="u", conversation_id="c", message_id="m",
+        filename="同名.txt", mime_type="text/plain", kind="file", size=1,
+        storage_path="chat/shared/same.txt", summary="", chunk_count=0,
+    )
+    out = ChatAttachmentOut.model_validate(row)
+    assert row.content_key == clone.content_key
+    assert len(row.content_key) == 16
+    assert out.content_key == row.content_key

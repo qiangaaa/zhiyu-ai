@@ -522,12 +522,16 @@ def _persist_user_message(
                 .order_by(ChatAttachment.sort_order.asc(), ChatAttachment.id.asc())
             ).scalars().all())
             ids_by_path: dict[str, list[str]] = {}
+            existing_by_id = {row.id: row for row in existing_rows}
             for existing in existing_rows:
                 ids_by_path.setdefault(existing.storage_path, []).append(existing.id)
-            for requested in ordered:
+            for sort_order, requested in enumerate(ordered):
                 candidates = ids_by_path.get(requested.storage_path)
                 if candidates:
-                    binding_map[requested.id] = candidates.pop(0)
+                    existing_id = candidates.pop(0)
+                    binding_map[requested.id] = existing_id
+                    # 复审建议：复用旧消息时也按本次请求顺序刷新已有克隆记录的 sort_order。
+                    existing_by_id[existing_id].sort_order = sort_order
         else:
             # 首次发送把待发送附件绑定到消息；重试复用的已绑定附件会复制共享存储的绑定记录。
             binding_map = attachment_service.bind_to_message(db, ordered, message.id, conversation.id)

@@ -235,9 +235,11 @@ def _build_chunks_with_meta(
             truncated = True
             break
         source_windows += 1
+        hard_limit_hit = False
         for content in _chunk_segments(raw_content):
             if len(chunks) >= MAX_ATTACHMENT_INDEXED_CHUNKS:
                 truncated = True
+                hard_limit_hit = True
                 break
             # S2：片段按标题边界拆分后，每段最多一个章节标题，section_title 不再取整块最后一个。
             headings = _heading_spans(content)
@@ -247,8 +249,7 @@ def _build_chunks_with_meta(
                 "index": len(chunks), "content": content, "page_no": chunk.page_no,
                 "tokens": estimate_tokens(content), "section_title": current_title,
             })
-        if len(chunks) >= MAX_ATTACHMENT_INDEXED_CHUNKS:
-            truncated = True
+        if hard_limit_hit:
             break
     return chunks, truncated
 

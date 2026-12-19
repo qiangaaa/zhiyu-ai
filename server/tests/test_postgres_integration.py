@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 PG_TEST_URL = os.environ.get("PG_TEST_URL", "")
@@ -24,17 +24,12 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def pg_engine():
     """连真实 PG；迁移由 command.upgrade 在同一库执行。"""
-    engine = create_engine(PG_TEST_URL, pool_pre_ping=True)
-
-    # X6：每个池连接建立时设时区，避免连接归还后 SET TIME ZONE 被回滚。
-    @event.listens_for(engine, "connect")
-    def _pg_timezone(dbapi_connection, _connection_record):
-        """与生产 get_engine 的连接钩子一致，固定会话时区用于 UTC-naive 列测试。"""
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("SET TIME ZONE 'UTC'")
-        finally:
-            cursor.close()
+    # N4：用 libpq options 在每个新连接固定 UTC；连接事件里 SET TIME ZONE
+    # 会开启事务，连接归还 rollback 后失效。与生产 get_engine 的修复保持一致。
+    engine = create_engine(
+        PG_TEST_URL, pool_pre_ping=True,
+        connect_args={"options": "-c timezone=UTC"},
+    )
 
     yield engine
     engine.dispose()

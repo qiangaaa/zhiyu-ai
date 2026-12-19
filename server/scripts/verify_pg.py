@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 import uuid
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,12 @@ EXPECTED_TABLES = {
     "chat_attachments", "chat_attachment_chunks",
 }
 results: list[tuple[str, bool, str]] = []
+
+
+def _default_value(raw) -> str:
+    """Y10：去掉类型 cast 与引号后精确比较列默认值，避免 "0" 在 "10" 中子串误判。"""
+    text = re.sub(r"::.*$", "", str(raw or "").strip()).strip("'\"")
+    return text
 
 
 def _current_alembic_head() -> str | None:
@@ -128,9 +135,18 @@ def main() -> int:
         )
         check(
             "chat_attachments.chunk_count 默认 0",
-            "0" in str(att_cols.get("chunk_count", {}).get("default", "")),
+            _default_value(att_cols.get("chunk_count", {}).get("default")) == "0",
             str(att_cols.get("chunk_count", {}).get("default")),
         )
+        for column_name, expected_default in (
+            ("mime_type", "application/octet-stream"), ("kind", "file"),
+            ("size", "0"), ("sort_order", "0"),
+        ):
+            default_text = str(att_cols.get(column_name, {}).get("default", ""))
+            check(
+                f"chat_attachments.{column_name} 默认 {expected_default}",
+                _default_value(default_text) == expected_default, default_text,
+            )
         att_fks = {
             (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
             for fk in insp.get_foreign_keys("chat_attachments")
@@ -157,6 +173,26 @@ def main() -> int:
             "chat_attachment_chunks.section_title 默认空串",
             "''" in str(chunk_cols.get("section_title", {}).get("default", "")),
             str(chunk_cols.get("section_title", {}).get("default")),
+        )
+        check(
+            "chat_attachment_chunks.token_count 默认 0",
+            _default_value(chunk_cols.get("token_count", {}).get("default")) == "0",
+            str(chunk_cols.get("token_count", {}).get("default")),
+        )
+        att_indexes = {item["name"] for item in insp.get_indexes("chat_attachments")}
+        chunk_indexes = {item["name"] for item in insp.get_indexes("chat_attachment_chunks")}
+        check(
+            "chat_attachments 3 个业务索引齐全",
+            {
+                "ix_chat_attachments_user_id", "ix_chat_attachments_conversation_id",
+                "ix_chat_attachments_message_id",
+            } <= att_indexes,
+            str(sorted(att_indexes)),
+        )
+        check(
+            "chat_attachment_chunks.attachment_id 索引",
+            "ix_chat_attachment_chunks_attachment_id" in chunk_indexes,
+            str(sorted(chunk_indexes)),
         )
         chunk_fks = {
             (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
