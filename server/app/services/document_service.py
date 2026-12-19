@@ -35,20 +35,33 @@ def refresh_kb_embedding_snapshot_if_current(db: Session, kb_id: str) -> bool:
     if kb is None:
         return False
     rows = db.execute(
-        select(Document.embedding_model, Document.embedding_dim).where(
-            Document.kb_id == kb_id, Document.status == "ready",
-        )
+        select(
+            Document.status, Document.embedding_model,
+            Document.embedding_dim, Document.chunk_count,
+        ).where(Document.kb_id == kb_id)
     ).all()
-    if not rows or any(
-        model != settings.embedding_model_name or dim != settings.embedding_dim
-        for model, dim in rows
-    ):
+    if not rows or not any(status == "ready" for status, _model, _dim, _chunks in rows):
         return False
+    for status, model, dim, chunk_count in rows:
+        # X2：失败/在途文档若仍保留旧分片，不能被“只看 ready”的快照刷新放行。
+        if status in {"uploading", "parsing", "chunking", "embedding"}:
+            return False
+        if (status == "ready" or (chunk_count or 0) > 0) and (
+            model != settings.embedding_model_name or dim != settings.embedding_dim
+        ):
+            return False
     if kb.embedding_model != settings.embedding_model_name or kb.embedding_dim != settings.embedding_dim:
         kb.embedding_model = settings.embedding_model_name
         kb.embedding_dim = settings.embedding_dim
         db.flush()
     return True
+
+
+def invalidate_kb_caches(kb_id: str) -> None:
+    """Y1：知识库/文档数据提交成功后再失效检索缓存，避免并发读回填旧数据。"""
+    vector_store.invalidate(kb_id)
+    keyword_store.invalidate(kb_id)
+    retrieval_service.invalidate_article_index(kb_id)
 
 
 def _user_facing_error(exc: Exception) -> str:
@@ -148,12 +161,12 @@ async def process_document(db: Session, doc_id: str, task_id: str) -> None:
         doc.error_msg = None
         task.status = "success"
         task.progress = 100
-        vector_store.invalidate(doc.kb_id)
-        keyword_store.invalidate(doc.kb_id)
-        retrieval_service.invalidate_article_index(doc.kb_id)
         _recompute_kb_stats(db, doc.kb_id)
         refresh_kb_embedding_snapshot_if_current(db, doc.kb_id)
         db.commit()
+        # Y1：缓存失效必须发生在 commit 成功之后，否则并发读可能把旧数据
+        # 回填进缓存并在整个 TTL 内继续使用。
+        invalidate_kb_caches(doc.kb_id)
         # O-02：在事件循环外预热缓存，让首次检索不必承担
         # 冷加载开销；预热失败不影响主流程。
         await run_in_threadpool(_warm_cache, doc.kb_id, db.get_bind())
@@ -202,9 +215,6 @@ def delete_document(db: Session, doc: Document) -> None:
     db.flush()
     _recompute_kb_stats(db, kb_id)
     refresh_kb_embedding_snapshot_if_current(db, kb_id)
-    vector_store.invalidate(kb_id)
-    keyword_store.invalidate(kb_id)
-    retrieval_service.invalidate_article_index(kb_id)
 
 
 def delete_knowledge_base(db: Session, kb: KnowledgeBase) -> list[str]:
@@ -221,7 +231,4 @@ def delete_knowledge_base(db: Session, kb: KnowledgeBase) -> list[str]:
         db.query(TaskRecord).filter_by(doc_id=did).delete()
     db.query(Document).filter_by(kb_id=kb_id).delete()
     db.delete(kb)
-    vector_store.invalidate(kb_id)
-    keyword_store.invalidate(kb_id)
-    retrieval_service.invalidate_article_index(kb_id)
     return paths

@@ -15,6 +15,7 @@ from app.services.attachment_limits import (
     IMAGE_MODEL_TARGET_BYTES,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENT_CHUNKS,
+    MAX_ATTACHMENT_INDEXED_CHUNKS,
     MAX_CONTEXT_CHARS,
     MAX_EXTRACTED_CHARS,
     MAX_FILES_PER_MESSAGE,
@@ -22,6 +23,11 @@ from app.services.attachment_limits import (
     PENDING_TTL,
 )
 from app.services.attachment_storage import (
+    ALLOWED_EXTS,
+    DOCUMENT_EXTS,
+    IMAGE_EXTS,
+    IMAGE_MIMES,
+    TEXT_CODE_EXTS,
     _upload_root,
     bind_to_message,
     cleanup_unused_paths,
@@ -34,6 +40,7 @@ from app.services.attachment_storage import (
     resolve_storage_path,
     save_upload,
     update_file_summary,
+    logger,
 )
 from app.services.attachment_context import (
     AttachmentContextResult,
@@ -58,10 +65,11 @@ from app.services.attachment_full_read import (
 )
 
 __all__ = [
-    "_upload_root", "ATTACHMENT_CONTEXT_BUDGET_TOKENS", "AttachmentContextResult",
+    "_upload_root", "ALLOWED_EXTS", "ATTACHMENT_CONTEXT_BUDGET_TOKENS", "AttachmentContextResult",
     "CHUNK_CHARS", "CHUNK_OVERLAP", "FULL_READ_BATCH_TOKENS", "FULL_READ_MAX_BATCHES",
     "HISTORY_SUMMARY_CHARS", "IMAGE_MODEL_MAX_SIDE", "IMAGE_MODEL_TARGET_BYTES",
-    "MAX_ATTACHMENT_BYTES", "MAX_ATTACHMENT_CHUNKS", "MAX_CONTEXT_CHARS",
+    "DOCUMENT_EXTS", "IMAGE_EXTS", "IMAGE_MIMES", "TEXT_CODE_EXTS",
+    "MAX_ATTACHMENT_BYTES", "MAX_ATTACHMENT_CHUNKS", "MAX_ATTACHMENT_INDEXED_CHUNKS", "MAX_CONTEXT_CHARS",
     "MAX_EXTRACTED_CHARS", "MAX_FILES_PER_MESSAGE", "MAX_INDEXED_CHARS", "PENDING_TTL",
     "bind_to_message", "build_current_context", "build_current_context_result",
     "chunks_by_attachments", "cleanup_unused_paths", "clone_attachment_chunks",
@@ -71,4 +79,5 @@ __all__ = [
     "record_reply_summary", "remap_attachment_context", "resolve_storage_path",
     "rows_by_messages", "save_upload", "serialize", "update_file_summary",
     "validate_turn_options", "validate_turn_request", "wants_full_read",
+    "logger",
 ]

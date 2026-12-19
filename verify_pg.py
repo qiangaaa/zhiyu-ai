@@ -11,7 +11,9 @@ from __future__ import annotations
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from app.core.config import settings
@@ -27,6 +29,19 @@ EXPECTED_TABLES = {
     "chat_attachments", "chat_attachment_chunks",
 }
 results: list[tuple[str, bool, str]] = []
+
+
+def _current_alembic_head() -> str | None:
+    """X6：从实际迁移目录读取 head，避免脚本里的版本字符串随迁移腐化。"""
+    here = Path(__file__).resolve().parent
+    candidates = (
+        Path.cwd() / "alembic", here / "alembic", here / "server" / "alembic",
+        here.parent / "alembic",
+    )
+    for directory in candidates:
+        if (directory / "versions").is_dir():
+            return ScriptDirectory(str(directory)).get_current_head()
+    return None
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -48,9 +63,11 @@ def main() -> int:
         check("会话时区为 UTC", str(tz).upper() == "UTC", f"timezone={tz}")
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
+        expected_head = _current_alembic_head()
         check(
-            "迁移版本 0018_document_embedding_snapshot",
-            ver == "0018_document_embedding_snapshot", f"version={ver}",
+            "迁移版本为当前 head",
+            expected_head is not None and ver == expected_head,
+            f"version={ver} expected={expected_head}",
         )
 
         tables = set(inspect(conn).get_table_names())
@@ -114,6 +131,15 @@ def main() -> int:
             "0" in str(att_cols.get("chunk_count", {}).get("default", "")),
             str(att_cols.get("chunk_count", {}).get("default")),
         )
+        for column_name, expected_default in (
+            ("mime_type", "application/octet-stream"), ("kind", "file"),
+            ("size", "0"), ("sort_order", "0"),
+        ):
+            default_text = str(att_cols.get(column_name, {}).get("default", ""))
+            check(
+                f"chat_attachments.{column_name} 默认 {expected_default}",
+                expected_default in default_text, default_text,
+            )
         att_fks = {
             (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
             for fk in insp.get_foreign_keys("chat_attachments")
@@ -140,6 +166,26 @@ def main() -> int:
             "chat_attachment_chunks.section_title 默认空串",
             "''" in str(chunk_cols.get("section_title", {}).get("default", "")),
             str(chunk_cols.get("section_title", {}).get("default")),
+        )
+        check(
+            "chat_attachment_chunks.token_count 默认 0",
+            "0" in str(chunk_cols.get("token_count", {}).get("default", "")),
+            str(chunk_cols.get("token_count", {}).get("default")),
+        )
+        att_indexes = {item["name"] for item in insp.get_indexes("chat_attachments")}
+        chunk_indexes = {item["name"] for item in insp.get_indexes("chat_attachment_chunks")}
+        check(
+            "chat_attachments 3 个业务索引齐全",
+            {
+                "ix_chat_attachments_user_id", "ix_chat_attachments_conversation_id",
+                "ix_chat_attachments_message_id",
+            } <= att_indexes,
+            str(sorted(att_indexes)),
+        )
+        check(
+            "chat_attachment_chunks.attachment_id 索引",
+            "ix_chat_attachment_chunks_attachment_id" in chunk_indexes,
+            str(sorted(chunk_indexes)),
         )
         chunk_fks = {
             (tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))

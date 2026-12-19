@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import { attachmentApi } from "@/lib/api";
 import type { ChatAttachment } from "@/types";
@@ -13,6 +13,24 @@ export function useChatAttachmentDraft() {
   const uploadingRef = useRef(false);
   /** 草稿生命周期代号：clear（切应用/新建/发送）后，在途上传结果必须丢弃。 */
   const generationRef = useRef(0);
+  /** 供 clear/unmount 清理时读取最新草稿，避免回调闭包拿到旧 items。 */
+  const itemsRef = useRef<ChatAttachment[]>(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  /** 尽力删除已经上传但不再留在草稿中的待发送附件；已绑定附件后端会拒绝，忽略即可。 */
+  const discardPending = useCallback((stale: ChatAttachment[]) => {
+    for (const item of stale) void attachmentApi.remove(item.id).catch(() => undefined);
+  }, []);
+
+  /** Y12：卸载时作废在途上传并回收当前待发送附件，避免长期占用服务端文件。 */
+  useEffect(() => () => {
+    generationRef.current += 1;
+    const stale = itemsRef.current;
+    itemsRef.current = [];
+    discardPending(stale);
+  }, [discardPending]);
 
   /** 选择/粘贴的文件逐个上传，成功后按选择顺序追加到草稿；聊天页未绑定拖放入口。 */
   const addFiles = useCallback(async (incoming: FileList | File[]) => {
@@ -69,8 +87,11 @@ export function useChatAttachmentDraft() {
   /** 发送成功/切换应用时清空草稿并作废所有在途上传，防止旧应用结果回填新草稿。 */
   const clear = useCallback(() => {
     generationRef.current += 1;
+    const stale = itemsRef.current;
+    itemsRef.current = [];
     setItems([]);
-  }, []);
+    discardPending(stale);
+  }, [discardPending]);
 
   /** 把已发送消息中的附件重新加入草稿：用于在旧文档上手动选片后继续追问。 */
   const addExisting = useCallback((attachment: ChatAttachment) => {

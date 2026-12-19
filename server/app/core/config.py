@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     attachment_chunk_chars: int = 900
     attachment_chunk_overlap: int = 120
     attachment_max_chunks: int = 240
+    attachment_max_indexed_chunks: int = 2000
     attachment_context_budget_tokens: int = 12000
     attachment_history_summary_chars: int = 400
     attachment_full_read_batch_tokens: int = 6000

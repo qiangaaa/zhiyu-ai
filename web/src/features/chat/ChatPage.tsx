@@ -409,7 +409,10 @@ export function ChatPage() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [attachmentRailCollapsed, setAttachmentRailCollapsed] = useState(false);
+  // P3-5：手机宽度下默认折叠，避免首次进入时右侧浮层直接盖住消息/输入框。
+  const [attachmentRailCollapsed, setAttachmentRailCollapsed] = useState(() => (
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(max-width: 760px)").matches)
+  ));
 
   /** 本对话所有附件（输入框待发送在前，历史消息从新到旧）；克隆记录按文件指纹聚合。 */
   const conversationFiles = useMemo<ConversationAttachmentFile[]>(() => {
@@ -1495,11 +1498,13 @@ export function ChatPage() {
               textRef.current = "";
               reasoningRef.current = "";
               refsRef.current = [];
+              routeRef.current = null;
               if (visible()) {
                 setFailed(content);
                 setStreamText("");
                 setStreamReasoning("");
                 setStreamRefs([]);
+                setRouteCategory(null);
               }
               return;
             }
@@ -1562,11 +1567,13 @@ export function ChatPage() {
             textRef.current = "";
             reasoningRef.current = "";
             refsRef.current = [];
+            routeRef.current = null;
             if (visibleSessionIdRef.current === sessionId) {
               setFailed(content);
               setStreamText("");
               setStreamReasoning("");
               setStreamRefs([]);
+              setRouteCategory(null);
             }
           },
         },
@@ -1581,7 +1588,7 @@ export function ChatPage() {
 
   /** 重试刚才失败的问题：先移除失败时留下的临时用户消息，避免界面出现两条相同提问。 */
   const retry = () => {
-    if (!failed) return;
+    if (!failed || streaming) return;
     setMessages((prev) => dropTrailingFailedUserMessages(prev, failed));
     const sessionId = visibleSessionIdRef.current;
     const retryAttachments = sessionId ? failedAttachmentsRef.current[sessionId] ?? [] : [];
@@ -1602,6 +1609,15 @@ export function ChatPage() {
   /** 应用右侧栏的手动选片：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */
   const applyAttachmentDocumentSelection = (attachment: ChatAttachment, indices: number[]) => {
     if (indices.length > 0) {
+      // P3-3：草稿满 5 个时 addExistingAttachment 会拒绝加入；先拦住，
+      // 避免只写 selection 没进草稿，rail 徽标与实际发送内容不一致。
+      if (
+        attachments.length >= 5
+        && !attachments.some((item) => item.id === attachment.id)
+      ) {
+        toast("输入框已有 5 个附件，请先移除一个再加入该文件");
+        return;
+      }
       setAttachmentSelection(attachment.id, indices);
       addExistingAttachment(attachment);
     } else {

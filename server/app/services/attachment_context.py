@@ -1,5 +1,6 @@
 """对话附件上下文层：序列化/目录、按预算选片、手动/继续读取模式、提示拼装与摘要回写。"""
 import base64
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +47,8 @@ def serialize(row: ChatAttachment) -> dict[str, Any]:
         "text_ready": bool(row.extracted_text),
         "summary": row.summary or "",
         "chunk_count": row.chunk_count or 0,
+        # P3-1：克隆附件共享同一 storage_path，用不可逆短哈希作为前端稳定文件身份。
+        "content_key": hashlib.sha256(row.storage_path.encode("utf-8")).hexdigest()[:16],
     }
 
 
@@ -113,7 +116,10 @@ def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
             "page_end": max(page_values) if page_values else None,
         })
 
-    if headings:
+    # P3-4：旧附件一个 chunk 可能包含多个标题，区间无法按 chunk 精确拆分；
+    # 此时不返回重叠 sections，前端按 chunk 片段列表安全选择，避免整章跨选。
+    legacy_overlapping_sections = len({item[1] for item in headings}) < len(headings)
+    if headings and not legacy_overlapping_sections:
         first_start = headings[0][1]
         if chunks[0].chunk_index < first_start:
             append_section("文档开头", chunks[0].chunk_index, first_start - 1)
@@ -121,7 +127,7 @@ def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
             next_start = headings[index + 1][1] if index + 1 < len(headings) else None
             end = chunks[-1].chunk_index if next_start is None else max(start, next_start - 1)
             append_section(title, start, end)
-    else:
+    elif not headings:
         # 无标题行时按已保存的章节字段（通常为空）兜底为单个目录组。
         title = (chunks[0].section_title or "").strip() or "未分章节"
         append_section(title, chunks[0].chunk_index, chunks[-1].chunk_index)
@@ -399,7 +405,14 @@ def build_current_context_result(
             else:
                 chosen = _select_in_order(pending, chunk_budget, stop_on_overflow=True)
                 mode = "continue"
-                note = f"继续读取下一批片段（此前已读 {len(previously_read)}/{len(chunks)} 段）"
+                if chosen:
+                    note = f"继续读取下一批片段（此前已读 {len(previously_read)}/{len(chunks)} 段）"
+                else:
+                    # Y6：下一个待读片段本身就超过本轮预算时明确告知，避免静默零进展。
+                    note = (
+                        f"下一待读片段（片段 {pending[0].chunk_index + 1}）超过本轮 token 预算，"
+                        "未读取新片段；请手动选择较短范围或提高上下文预算"
+                    )
         elif total_tokens <= remaining - 8:
             chosen = list(chunks)
             mode = "all"

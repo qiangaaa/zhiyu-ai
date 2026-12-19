@@ -8,5 +8,8 @@ export interface ConversationAttachmentFile {
 
 /** 同一文件在历史消息/草稿中可能有不同克隆 ID；用稳定文件指纹聚合为一个图标。 */
 export function attachmentRailIdentity(attachment: ChatAttachment): string {
-  return [attachment.kind, attachment.filename, attachment.mime_type, attachment.size].join("|");
+  // P3-1：优先使用后端共享存储路径派生的稳定 content_key；旧接口无此字段时才退回元数据指纹。
+  return attachment.content_key
+    ? `key:${attachment.content_key}`
+    : `meta:${[attachment.kind, attachment.filename, attachment.mime_type, attachment.size].join("|")}`;
 }

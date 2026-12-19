@@ -69,7 +69,7 @@ async def main() -> int:
         print("没有可重建的文档")
         return 1
 
-    print(f"重建 {args.kb}：{len(docs)} 篇（{kb.chunk_size} 字/块，overlap={kb.chunk_overlap}）")
+    print(f"重建 {kb.name}（{kb.id}）：{len(docs)} 篇（{kb.chunk_size} 字/块，overlap={kb.chunk_overlap}）")
     ok = failed = 0
     for index, doc in enumerate(docs, 1):
         with factory() as db:

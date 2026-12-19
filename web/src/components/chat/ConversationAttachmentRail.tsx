@@ -184,28 +184,28 @@ export function ConversationAttachmentRail({
       </header>
 
       {!active ? (
-        <div className="gc-rail-grid" role="list" aria-label="本对话文件">
+        <ul className="gc-rail-grid" aria-label="本对话文件">
           {files.map(({ attachment, pending }) => {
             const selectedCount = selections[attachment.id]?.length ?? 0;
             return (
-              <button
-                type="button"
-                role="listitem"
-                className="gc-rail-file"
-                key={attachment.id}
-                title={attachment.filename}
-                onClick={() => onOpenFile(attachment)}
-              >
-                <RailDocumentIcon attachment={attachment} />
-                <span className="gc-rail-file-name">{attachment.filename}</span>
-                <span className="gc-rail-file-badges">
-                  {pending ? <span className="gc-rail-badge is-pending">待发送</span> : null}
-                  {selectedCount > 0 ? <span className="gc-rail-badge is-selected">已选 {selectedCount} 段</span> : null}
-                </span>
-              </button>
+              <li className="gc-rail-file-cell" key={attachment.id}>
+                <button
+                  type="button"
+                  className="gc-rail-file"
+                  title={attachment.filename}
+                  onClick={() => onOpenFile(attachment)}
+                >
+                  <RailDocumentIcon attachment={attachment} />
+                  <span className="gc-rail-file-name">{attachment.filename}</span>
+                  <span className="gc-rail-file-badges">
+                    {pending ? <span className="gc-rail-badge is-pending">待发送</span> : null}
+                    {selectedCount > 0 ? <span className="gc-rail-badge is-selected">已选 {selectedCount} 段</span> : null}
+                  </span>
+                </button>
+              </li>
             );
           })}
-        </div>
+        </ul>
       ) : active.kind === "image" ? (
         <div className="gc-rail-state">
           <Icon name="file" />
@@ -233,7 +233,7 @@ export function ConversationAttachmentRail({
             <span>{total} 段</span>
             <span>约 {totalTokens} token</span>
           </div>
-          <div className="gc-rail-list" role="list" aria-label={`${active.filename} 的章节片段`}>
+          <div className="gc-rail-list" aria-label={`${active.filename} 的章节片段`}>
             {hasRealSections ? outline.sections.map((section, index) => {
               const indices = indicesInRange(section.start_index, section.end_index);
               if (indices.length === 0) return null;
@@ -291,6 +291,7 @@ export function ConversationAttachmentRail({
               <button
                 type="button"
                 className="gc-rail-btn"
+                title="清空手动选片范围，按问题自动检索；不撤回已加入草稿的附件"
                 disabled={storedCount === 0 && selected.size === 0}
                 onClick={() => onApply(active, [])}
               >

@@ -1,4 +1,6 @@
 """通用对话请求契约（P3 W3）。"""
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.model_params import PARAM_FIELDS
@@ -17,7 +19,7 @@ class GeneralChatRequest(BaseModel):
     # 本轮用户消息的附件 ID；发送前校验归属，消息落库时绑定。
     attachment_ids: list[str] = Field(default_factory=list, max_length=5)
     # 手动阅读范围：附件 ID -> 选中的片段索引；与附件 ID 必须属于本轮附件。
-    attachment_selection: dict[str, list[int]] = Field(default_factory=dict)
+    attachment_selection: dict[str, Annotated[list[int], Field(max_length=1000)]] = Field(default_factory=dict)
     # 继续读取下一批的附件 ID 列表；后端按历史消息已读片段决定下一批。
     attachment_continue: list[str] = Field(default_factory=list, max_length=5)
     model_id: str = Field(min_length=1, max_length=64)

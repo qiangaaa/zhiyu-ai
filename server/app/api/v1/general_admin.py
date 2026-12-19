@@ -168,6 +168,7 @@ def delete_orphan_knowledge_base(
         raise BizError(409, "该内部知识库仍被分类使用，不能作为孤儿清理")
     paths = document_service.delete_knowledge_base(db, kb)
     db.commit()
+    document_service.invalidate_kb_caches(kb_id)
     for storage_key in paths:
         _safe_path(storage_key).unlink(missing_ok=True)
     kb_dir = _upload_root() / kb_id
@@ -248,6 +249,7 @@ def delete_internal_document(
     path: Path = _safe_path(doc.storage_path)
     document_service.delete_document(db, doc)
     db.commit()
+    document_service.invalidate_kb_caches(doc.kb_id)
     path.unlink(missing_ok=True)
     return ok(None, "文档已删除")
 

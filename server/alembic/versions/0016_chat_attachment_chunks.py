@@ -4,10 +4,13 @@ Revision ID: 0016_chat_attachment_chunks
 Revises: 0015_chat_attachments
 """
 from alembic import op
+import logging
 import sqlalchemy as sa
 from pathlib import Path
 
 from app.core.config import settings
+
+logger = logging.getLogger("zhiyu.migrations")
 
 revision = "0016_chat_attachment_chunks"
 down_revision = "0015_chat_attachments"
@@ -68,6 +71,9 @@ def downgrade() -> None:
     for storage_key in model_paths:
         if not storage_key:
             continue
-        candidate = (root / storage_key).resolve()
-        if candidate.is_relative_to(root):
-            candidate.unlink(missing_ok=True)
+        try:
+            candidate = (root / storage_key).resolve()
+            if candidate.is_relative_to(root):
+                candidate.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001 Y7：文件清理失败只告警，不中断已完成的降级
+            logger.warning("0016 降级清理模型压缩图失败：%s", storage_key, exc_info=True)

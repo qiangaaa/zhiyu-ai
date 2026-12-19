@@ -205,8 +205,9 @@ export function AppChatPage() {
     selections: attachmentSelections,
     setSelection: setAttachmentSelection,
   forgetSelection,
-  remapSelections: remapAttachmentSelections,
-  browserAttachment,
+    remapSelections: remapAttachmentSelections,
+    clearSelections: clearAttachmentSelections,
+    browserAttachment,
     openDocument: openAttachmentDocument,
     closeDocument: closeAttachmentDocument,
   } = useAttachmentReader();
@@ -399,10 +400,15 @@ export function AppChatPage() {
   }, []);
 
   /** 拉取并刷新会话列表：同步当前会话的标题/活跃时间，若已不存在则清空选中。 */
-  const refreshSessions = useCallback(async (): Promise<ChatSession[] | null> => {
+  const refreshSessions = useCallback(async (requestId?: number): Promise<ChatSession[] | null> => {
     if (!appId) return null;
+    const appLoadToken = loadTokenRef.current;
     try {
       const list = sortSessions(await sessionApi.list(appId));
+      // X7：先校验所属应用加载 token / 本轮创建请求序号，再写 state；
+      // 避免旧应用/旧创建请求迟到的列表覆盖当前会话。
+      if (loadTokenRef.current !== appLoadToken) return null;
+      if (requestId !== undefined && messagesReqRef.current !== requestId) return null;
       setSessions(list);
       setCurrent((prev) => (prev ? list.find((item) => item.id === prev.id) ?? null : prev));
       return list;
@@ -450,6 +456,8 @@ export function AppChatPage() {
     setMessages([]);
     setDraft("");
     clearAttachments();
+    // Y12：切应用时重置旧应用的手动选片状态，避免附件 ID 跨应用串用。
+    clearAttachmentSelections();
     setSearch("");
     setMenu(null);
     setRenameTarget(null);
@@ -505,7 +513,7 @@ export function AppChatPage() {
     } finally {
       if (token === loadTokenRef.current) setLoading(false);
     }
-  }, [appId, clearAttachments, resetStream, toast]);
+  }, [appId, clearAttachmentSelections, clearAttachments, resetStream, toast]);
 
   /** 打开历史会话：保留后台流，只切换可见流式状态并加载该会话消息。 */
   const openSession = async (session: ChatSession) => {
@@ -539,7 +547,11 @@ export function AppChatPage() {
       // 用同一个消息请求序号做归属校验，过期创建结果不得覆盖当前会话。
       const requestId = ++messagesReqRef.current;
       const session = await sessionApi.create(appId);
-      if (messagesReqRef.current !== requestId) return null;
+      if (messagesReqRef.current !== requestId) {
+        // 用户已切走：尽力回收刚创建的空会话，避免服务端孤儿。
+        void sessionApi.remove(session.id).catch(() => undefined);
+        return null;
+      }
       visibleSessionIdRef.current = session.id;
       clearSessionCompleted(session.id);
       restoreVisibleStream(session.id);
@@ -551,8 +563,11 @@ export function AppChatPage() {
       setMenu(null);
       stickRef.current = true;
       // 刷新列表让新会话立刻出现在历史列；接口失败时退化为本地插入，保证当前会话可见。
-      const list = await refreshSessions();
-      if (messagesReqRef.current !== requestId) return null;
+      const list = await refreshSessions(requestId);
+      if (messagesReqRef.current !== requestId) {
+        void sessionApi.remove(session.id).catch(() => undefined);
+        return null;
+      }
       const fresh = list?.find((item) => item.id === session.id) ?? session;
       setCurrent(fresh);
       if (!list || !list.some((item) => item.id === fresh.id)) {
@@ -577,6 +592,7 @@ export function AppChatPage() {
     const { usingRetryAttachments, pendingAttachments, continueIds, pendingSelection } =
       resolvePendingTurn(attachments, retryAttachments, turnOptions, attachmentSelections);
     const usingDraft = raw === undefined;
+    const draftSnapshot = draft;
     const trimmed = (raw ?? draft).trim();
     // 允许只上传附件发送；用固定提示占位，后端仍要求非空 content。
     const content = trimmed || (pendingAttachments.length > 0 ? "请查看我上传的附件。" : "");
@@ -610,7 +626,10 @@ export function AppChatPage() {
     delete failedRef.current[sessionId];
     delete failedAttachmentsRef.current[sessionId];
     delete failedTurnOptionsRef.current[sessionId];
-    if (usingDraft) setDraft("");
+    if (usingDraft) {
+      // Y14：newSession await 期间用户可能已修改输入框，只清空仍等于发送时快照的草稿。
+      setDraft((previous) => (previous === draftSnapshot ? "" : previous));
+    }
     setFailed(null);
     textRef.current = "";
     reasoningRef.current = "";

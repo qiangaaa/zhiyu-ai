@@ -153,6 +153,7 @@ def delete_kb(kb_id: str, db: Session = Depends(get_db), user: User = Depends(ge
     kb = _get_kb(db, kb_id, user)
     paths = document_service.delete_knowledge_base(db, kb)
     db.commit()
+    document_service.invalidate_kb_caches(kb_id)
     # B3：仅在数据库提交成功后清理文件与目录。
     for storage_key in paths:
         path = _safe_path(storage_key)
@@ -268,6 +269,7 @@ def delete_document(doc_id: str, db: Session = Depends(get_db), user: User = Dep
     path = _safe_path(doc.storage_path)
     document_service.delete_document(db, doc)
     db.commit()
+    document_service.invalidate_kb_caches(doc.kb_id)
     if path.exists():
         path.unlink()
     return ok(None, "文档已删除")

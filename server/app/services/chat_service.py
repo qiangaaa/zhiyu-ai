@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import AsyncIterator
@@ -96,8 +97,28 @@ async def _rolling_full_read_summary(
             attachments=attachments, query=query,
         )
     except Exception as exc:  # noqa: BLE001 - 通读准备任何步骤失败都回退检索
+        # X4：DB 类异常会让事务进入 failed 状态，仅返回 None 后续查询仍会失败。
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001 保底清理失败只记录，继续回退检索
+            logger.warning("通读失败后回滚事务异常", exc_info=True)
         logger.warning("附件分轮通读准备失败，回退片段检索：%s", type(exc).__name__)
         return None
+
+
+def _safe_full_read_usage(
+    db: Session, attachments: list[ChatAttachment], conversation_id: str,
+) -> dict:
+    """X4：通读 usage 是展示元数据，DB 异常时回滚并降级空 usage，不打断回答。"""
+    try:
+        return attachment_service.full_read_usage(db, attachments, conversation_id)
+    except Exception as exc:  # noqa: BLE001 usage 元数据失败不能影响主流程
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            logger.warning("通读 usage 失败后回滚异常", exc_info=True)
+        logger.warning("通读 usage 生成失败，降级为空：%s", type(exc).__name__)
+        return {}
 
 
 async def _rolling_full_read_summary_inner(
@@ -350,9 +371,7 @@ def _build_messages(
     attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
-        attachment_usage = attachment_service.full_read_usage(
-            db, attachments or [], conversation.id
-        )
+        attachment_usage = _safe_full_read_usage(db, attachments or [], conversation.id)
     elif attachments:
         context_result = attachment_service.build_current_context_result(
             db, user_input, attachments, attachment_budget,
@@ -465,12 +484,13 @@ def _persist_user_message(
     ).scalar_one_or_none()
     reuse_last = last is not None and last.role == "user" and last.content == content
     if reuse_last:
-        # S17：同内容还必须是同一组附件，否则“同文不同附件”的新问题不能复用旧消息。
-        requested_ids = {item.id for item in (attachments or [])}
-        existing_ids = set(db.execute(
-            select(ChatAttachment.id).where(ChatAttachment.message_id == last.id)
+        # S17/X1：同内容还必须是同一组文件；历史附件复用会克隆出新记录 ID，
+        # 所以比较稳定的 storage_path 多重集合，而不是易变记录 ID。
+        requested_files = Counter(item.storage_path for item in (attachments or []))
+        existing_files = Counter(db.execute(
+            select(ChatAttachment.storage_path).where(ChatAttachment.message_id == last.id)
         ).scalars().all())
-        reuse_last = requested_ids == existing_ids
+        reuse_last = requested_files == existing_files
     if reuse_last:
         # 复用上一条失败的用户消息，附件在下方重新绑定到同一条消息。
         message = last
@@ -493,8 +513,24 @@ def _persist_user_message(
         ).scalars().all()
         by_id = {row.id: row for row in refreshed}
         ordered = [by_id[attachment_id] for attachment_id in attachment_ids if attachment_id in by_id]
-        # 首次发送把待发送附件绑定到消息；重试复用的已绑定附件会复制共享存储的绑定记录。
-        binding_map = attachment_service.bind_to_message(db, ordered, message.id, conversation.id)
+        if reuse_last:
+            # X1：重试复用 last 时，其附件已经是克隆后的记录；按稳定 storage_path
+            # 映射回 last 上现有记录，不能再克隆一份挂到同一消息（否则重复附件行）。
+            existing_rows = list(db.execute(
+                select(ChatAttachment)
+                .where(ChatAttachment.message_id == message.id)
+                .order_by(ChatAttachment.sort_order.asc(), ChatAttachment.id.asc())
+            ).scalars().all())
+            ids_by_path: dict[str, list[str]] = {}
+            for existing in existing_rows:
+                ids_by_path.setdefault(existing.storage_path, []).append(existing.id)
+            for requested in ordered:
+                candidates = ids_by_path.get(requested.storage_path)
+                if candidates:
+                    binding_map[requested.id] = candidates.pop(0)
+        else:
+            # 首次发送把待发送附件绑定到消息；重试复用的已绑定附件会复制共享存储的绑定记录。
+            binding_map = attachment_service.bind_to_message(db, ordered, message.id, conversation.id)
     if attachment_context:
         # 复用旧附件时 bind_to_message 会克隆新附件 ID，使用记录同步换键，
         # 否则页面的阅读进度会按旧 ID 找不到当前消息的附件。
@@ -754,9 +790,7 @@ def _build_general_messages(
     attachment_usage: dict = {}
     if attachment_context_override is not None:
         attachment_context = attachment_context_override
-        attachment_usage = attachment_service.full_read_usage(
-            db, attachments or [], conversation.id
-        )
+        attachment_usage = _safe_full_read_usage(db, attachments or [], conversation.id)
     elif attachments:
         context_result = attachment_service.build_current_context_result(
             db, user_input, attachments, attachment_budget,

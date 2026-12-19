@@ -11,7 +11,9 @@ from __future__ import annotations
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from app.core.config import settings
@@ -27,6 +29,19 @@ EXPECTED_TABLES = {
     "chat_attachments", "chat_attachment_chunks",
 }
 results: list[tuple[str, bool, str]] = []
+
+
+def _current_alembic_head() -> str | None:
+    """X6：从实际迁移目录读取 head，避免脚本里的版本字符串随迁移腐化。"""
+    here = Path(__file__).resolve().parent
+    candidates = (
+        Path.cwd() / "alembic", here / "alembic", here / "server" / "alembic",
+        here.parent / "alembic",
+    )
+    for directory in candidates:
+        if (directory / "versions").is_dir():
+            return ScriptDirectory(str(directory)).get_current_head()
+    return None
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -48,9 +63,11 @@ def main() -> int:
         check("会话时区为 UTC", str(tz).upper() == "UTC", f"timezone={tz}")
 
         ver = conn.execute(text("select version_num from alembic_version")).scalar()
+        expected_head = _current_alembic_head()
         check(
-            "迁移版本 0018_document_embedding_snapshot",
-            ver == "0018_document_embedding_snapshot", f"version={ver}",
+            "迁移版本为当前 head",
+            expected_head is not None and ver == expected_head,
+            f"version={ver} expected={expected_head}",
         )
 
         tables = set(inspect(conn).get_table_names())

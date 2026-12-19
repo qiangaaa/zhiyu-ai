@@ -767,6 +767,9 @@ def test_admin_delete_user_removes_attachment_rows_chunks_groups_and_files(
     )
     assert uploaded.status_code == 200, uploaded.text
     aid = uploaded.json()["data"]["id"]
+    uploaded_image = _upload(client, user_h, "待删除用户图片.png", TINY_PNG, "image/png")
+    assert uploaded_image.status_code == 200, uploaded_image.text
+    image_id = uploaded_image.json()["data"]["id"]
     group = client.post(f"{GENERAL}/groups", json={"name": "待删除分组"}, headers=user_h)
     assert group.status_code == 200, group.text
     db = _db(client)
@@ -774,12 +777,16 @@ def test_admin_delete_user_removes_attachment_rows_chunks_groups_and_files(
         row = db.get(ChatAttachment, aid)
         assert row is not None
         storage_path = attachment_service._upload_root() / row.storage_path
+        image_row = db.get(ChatAttachment, image_id)
+        assert image_row is not None
+        image_model_path = attachment_service._upload_root() / image_row.model_storage_path
         assert db.execute(select(ChatAttachmentChunk).where(
             ChatAttachmentChunk.attachment_id == aid
         )).scalars().all()
     finally:
         db.close()
     assert storage_path.is_file()
+    assert image_model_path.is_file()
     deleted = client.delete(f"/api/v1/admin/users/{user_id}", headers=admin_h)
     assert deleted.status_code == 200, deleted.text
     db = _db(client)
@@ -787,10 +794,12 @@ def test_admin_delete_user_removes_attachment_rows_chunks_groups_and_files(
         assert db.get(User, user_id) is None
         assert db.query(ChatAttachment).filter_by(user_id=user_id).count() == 0
         assert db.query(ChatAttachmentChunk).filter_by(attachment_id=aid).count() == 0
+        assert db.query(ChatAttachmentChunk).filter_by(attachment_id=image_id).count() == 0
         assert db.query(ConversationGroup).filter_by(user_id=user_id).count() == 0
     finally:
         db.close()
     assert not storage_path.exists()
+    assert not image_model_path.exists()
 
 
 def test_outline_returns_empty_for_image_and_legacy_attachment_without_chunks(

@@ -12,6 +12,7 @@ MAX_INDEXED_CHARS = settings.attachment_max_indexed_chars
 CHUNK_CHARS = settings.attachment_chunk_chars
 CHUNK_OVERLAP = settings.attachment_chunk_overlap
 MAX_ATTACHMENT_CHUNKS = settings.attachment_max_chunks
+MAX_ATTACHMENT_INDEXED_CHUNKS = settings.attachment_max_indexed_chunks
 ATTACHMENT_CONTEXT_BUDGET_TOKENS = settings.attachment_context_budget_tokens
 HISTORY_SUMMARY_CHARS = settings.attachment_history_summary_chars
 FULL_READ_BATCH_TOKENS = settings.attachment_full_read_batch_tokens

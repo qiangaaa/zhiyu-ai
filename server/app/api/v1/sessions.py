@@ -86,7 +86,7 @@ def list_sessions(
             Conversation.assistant_id == assistant_id,
             Conversation.user_id == user.id,
             Conversation.kind == conversation_service.KIND_STUDIO,
-        ).order_by(Conversation.last_active_at.desc())
+        ).order_by(Conversation.last_active_at.desc(), Conversation.id.asc())
     ).scalars().all()
     return ok([_session_out(db, row) for row in rows])
 

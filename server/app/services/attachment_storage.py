@@ -32,6 +32,7 @@ from app.services.attachment_limits import (
     IMAGE_MODEL_TARGET_BYTES,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENT_CHUNKS,
+    MAX_ATTACHMENT_INDEXED_CHUNKS,
     MAX_EXTRACTED_CHARS,
     MAX_FILES_PER_MESSAGE,
     MAX_INDEXED_CHARS,
@@ -235,6 +236,9 @@ def _build_chunks_with_meta(
             break
         source_windows += 1
         for content in _chunk_segments(raw_content):
+            if len(chunks) >= MAX_ATTACHMENT_INDEXED_CHUNKS:
+                truncated = True
+                break
             # S2：片段按标题边界拆分后，每段最多一个章节标题，section_title 不再取整块最后一个。
             headings = _heading_spans(content)
             if headings:
@@ -243,6 +247,9 @@ def _build_chunks_with_meta(
                 "index": len(chunks), "content": content, "page_no": chunk.page_no,
                 "tokens": estimate_tokens(content), "section_title": current_title,
             })
+        if len(chunks) >= MAX_ATTACHMENT_INDEXED_CHUNKS:
+            truncated = True
+            break
     return chunks, truncated
 
 

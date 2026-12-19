@@ -1,6 +1,6 @@
 """P2 应用与会话的请求/响应 Schema。"""
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -227,7 +227,7 @@ class ChatRequest(BaseModel):
     # 附件 ID 来自 POST /attachments；发送前校验归属，消息落库时绑定。
     attachment_ids: list[str] = Field(default_factory=list, max_length=5)
     # 手动选中的片段索引与继续读取方向（工作室对话同样支持阅读范围）。
-    attachment_selection: dict[str, list[int]] = Field(default_factory=dict)
+    attachment_selection: dict[str, Annotated[list[int], Field(max_length=1000)]] = Field(default_factory=dict)
     attachment_continue: list[str] = Field(default_factory=list, max_length=5)
     # None 表示沿用应用配置/模型默认；true/false 表示用户本次对话显式开关（仅工作室对话与预览使用）。
     enable_thinking: bool | None = None

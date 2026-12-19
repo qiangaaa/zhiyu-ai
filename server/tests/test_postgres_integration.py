@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 PG_TEST_URL = os.environ.get("PG_TEST_URL", "")
@@ -25,9 +25,17 @@ pytestmark = pytest.mark.skipif(
 def pg_engine():
     """连真实 PG；迁移由 command.upgrade 在同一库执行。"""
     engine = create_engine(PG_TEST_URL, pool_pre_ping=True)
-    # 会话时区固定 UTC，与生产连接钩子一致（见 core/database.py）。
-    with engine.connect() as conn:
-        conn.execute(text("SET TIME ZONE 'UTC'"))
+
+    # X6：每个池连接建立时设时区，避免连接归还后 SET TIME ZONE 被回滚。
+    @event.listens_for(engine, "connect")
+    def _pg_timezone(dbapi_connection, _connection_record):
+        """与生产 get_engine 的连接钩子一致，固定会话时区用于 UTC-naive 列测试。"""
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SET TIME ZONE 'UTC'")
+        finally:
+            cursor.close()
+
     yield engine
     engine.dispose()
 
@@ -94,7 +102,8 @@ def test_pg_migration_and_types(pg_engine):
     command.upgrade(cfg, "head")
 
     with pg_engine.connect() as conn:
-        assert conn.execute(text("show timezone")).scalar().upper() == "UTC"
+        tz_offset = conn.execute(text("select extract(timezone from now())")).scalar()
+        assert tz_offset == 0, f"PG 测试会话时区必须为 UTC 偏移 0，实际 offset={tz_offset}"
         assert conn.execute(
             text("select version_num from alembic_version")
         ).scalar() == expected_head

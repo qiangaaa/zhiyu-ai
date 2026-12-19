@@ -2,7 +2,7 @@
 import time
 from collections import OrderedDict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.adapters.rerank import rerank_hits
@@ -16,9 +16,11 @@ from app.services.vector_store import SearchHit, vector_store
 # 白名单变量：只替换这三种，禁止用户自定义模板变量造成注入。
 ALLOWED_VARIABLES = ("{用户输入}", "{知识库检索结果}", "{当前时间}")
 
-# O8：条文标题/文档名索引按 KB 缓存，不把 embedding BLOB 读进内存；
-# 文档新增、重建、删除时由 document_service 统一失效。
-_ARTICLE_INDEX: OrderedDict[str, tuple[float, list[tuple[str, str]], list[tuple]]] = OrderedDict()
+# O8/X5：条文标题索引按 KB 懒加载；文档名路由使用独立的轻量缓存，
+# 不能为了拿文件名就把整库 chunk 正文读进内存。
+_DOC_NAMES_CACHE: OrderedDict[str, tuple[float, tuple, list[tuple[str, str]]]] = OrderedDict()
+_DOC_NAMES_CACHE_MAX_KB = 256
+_ARTICLE_INDEX: OrderedDict[str, tuple[float, tuple, list[tuple]]] = OrderedDict()
 _ARTICLE_INDEX_TTL_SECONDS = 300
 _ARTICLE_INDEX_MAX_KB = 64
 
@@ -27,24 +29,53 @@ def invalidate_article_index(kb_id: str | None = None) -> None:
     """文档/知识库变更后失效条文与文件名的缓存；不传 kb_id 时全部清空。"""
     if kb_id is None:
         _ARTICLE_INDEX.clear()
+        _DOC_NAMES_CACHE.clear()
     else:
         _ARTICLE_INDEX.pop(kb_id, None)
+        _DOC_NAMES_CACHE.pop(kb_id, None)
 
 
-def _load_article_index(
-    db: Session, kb_id: str,
-) -> tuple[list[tuple[str, str]], list[tuple]]:
-    """按 KB 懒加载（文档名, 分片条文标题）索引，5 分钟内复用。"""
-    entry = _ARTICLE_INDEX.get(kb_id)
+def _kb_cache_version(db: Session, kb_id: str) -> tuple:
+    """Y9：轻量文档版本（数量+最大更新时间），跨进程 CLI 重建后使旧缓存失效。"""
+    row = db.execute(
+        select(func.count(Document.id), func.max(Document.updated_at))
+        .where(Document.kb_id == kb_id)
+    ).one()
+    return (int(row[0] or 0), row[1])
+
+
+def _load_document_names(db: Session, kb_id: str) -> list[tuple[str, str]]:
+    """X5：只查 Document.id/filename 的轻量缓存，书名路由不再加载 chunk 正文。"""
+    entry = _DOC_NAMES_CACHE.get(kb_id)
     if entry is not None and time.monotonic() - entry[0] <= _ARTICLE_INDEX_TTL_SECONDS:
-        _ARTICLE_INDEX.move_to_end(kb_id)
-        return entry[1], entry[2]
+        if entry[1] == _kb_cache_version(db, kb_id):
+            _DOC_NAMES_CACHE.move_to_end(kb_id)
+            return entry[2]
+        _DOC_NAMES_CACHE.pop(kb_id, None)
     docs = [
         (row.id, row.filename or "")
         for row in db.execute(
             select(Document.id, Document.filename).where(Document.kb_id == kb_id)
         ).all()
     ]
+    _DOC_NAMES_CACHE[kb_id] = (time.monotonic(), _kb_cache_version(db, kb_id), docs)
+    _DOC_NAMES_CACHE.move_to_end(kb_id)
+    while len(_DOC_NAMES_CACHE) > _DOC_NAMES_CACHE_MAX_KB:
+        _DOC_NAMES_CACHE.popitem(last=False)
+    return docs
+
+
+def _load_article_index(
+    db: Session, kb_id: str,
+) -> tuple[list[tuple[str, str]], list[tuple]]:
+    """按 KB 懒加载条文索引（仅在 exact/条文查询路径调用），5 分钟内复用。"""
+    entry = _ARTICLE_INDEX.get(kb_id)
+    if entry is not None and time.monotonic() - entry[0] <= _ARTICLE_INDEX_TTL_SECONDS:
+        if entry[1] == _kb_cache_version(db, kb_id):
+            _ARTICLE_INDEX.move_to_end(kb_id)
+            return _load_document_names(db, kb_id), entry[2]
+        _ARTICLE_INDEX.pop(kb_id, None)
+    docs = _load_document_names(db, kb_id)
     rows = db.execute(
         select(
             DocumentChunk.id, DocumentChunk.document_id, DocumentChunk.content,
@@ -59,7 +90,7 @@ def _load_article_index(
         )
         for row in rows
     ]
-    _ARTICLE_INDEX[kb_id] = (time.monotonic(), docs, chunks)
+    _ARTICLE_INDEX[kb_id] = (time.monotonic(), _kb_cache_version(db, kb_id), chunks)
     _ARTICLE_INDEX.move_to_end(kb_id)
     while len(_ARTICLE_INDEX) > _ARTICLE_INDEX_MAX_KB:
         _ARTICLE_INDEX.popitem(last=False)
@@ -67,8 +98,8 @@ def _load_article_index(
 
 
 def kb_document_names(db: Session, kb_id: str) -> list[tuple[str, str]]:
-    """返回缓存的（文档 ID, 文件名）列表，供书名路由避免每问扫全表。"""
-    return _load_article_index(db, kb_id)[0]
+    """返回轻量缓存的（文档 ID, 文件名）列表，供书名路由避免扫全表和加载 chunk。"""
+    return _load_document_names(db, kb_id)
 
 
 def rrf_fuse(

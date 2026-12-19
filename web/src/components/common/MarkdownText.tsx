@@ -61,17 +61,41 @@ function renderMath(tex: string, displayMode: boolean, key: string): ReactNode {
 }
 
 /** 解析行内标记：图片、链接、**粗体**、`代码`、模型表格里常见的 <br> 换行。 */
+function isEscapedDollar(text: string, index: number): boolean {
+  /** Y15：连续反斜杠为奇数才真正转义 $，偶数应允许公式。 */
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+/** Y15：候选 math token 的 Pandoc 边界校验；不使用 lookbehind，兼容旧 WebView。 */
+function isValidMathToken(text: string, index: number, token: string): boolean {
+  if (isEscapedDollar(text, index)) return false;
+  if (token.startsWith("$$")) {
+    return token.length > 4 && token.slice(2, -2).trim().length > 0;
+  }
+  const inner = token.slice(1, -1);
+  if (!inner || /^\s|\s$/.test(inner) || inner.endsWith("\\")) return false;
+  const after = text[index + token.length];
+  return !(after && /\d/.test(after));
+}
+
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  // O14/O15：行内公式需满足 Pandoc 边界：$ 后不能空白、收尾 $ 前不能空白且
-  // 后不能是数字、前面不能被反斜杠转义；$$...$$ 要先于 $...$ 匹配。
-  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|(?<!\\)\$\$[^$\n]+?\$\$|(?<!\\)\$(?!\s)[^$\n]+?(?<![\s\\])\$(?!\d)|<br\s*\/?>)/gi;
+  // O14/O15/Y15：先用不含 lookbehind 的候选模式匹配，再在循环里校验边界；
+  // 这样 Safari<16.4 不会因正则 lookbehind 语法失败，也能正确判断偶数反斜杠。
+  const pattern = /(!\[[^\]]*\]\([^)\n]+\)|\[[^\]]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|\$\$[^$\n]+?\$\$|\$(?!\s)[^$\n]+?\$|<br\s*\/?>)/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
   while ((match = pattern.exec(text)) !== null) {
-    if (match.index > last) nodes.push(text.slice(last, match.index).replace(/\\\$/g, "$"));
     const token = match[0];
+    if (token.startsWith("$") && !isValidMathToken(text, match.index, token)) {
+      // 非法候选可能吞掉了后面的有效公式起点；只前进一个字符继续扫描。
+      pattern.lastIndex = match.index + 1;
+      continue;
+    }
+    if (match.index > last) nodes.push(text.slice(last, match.index).replace(/\\\$/g, "$"));
     if (token.startsWith("![")) {
       const image = parseImage(token);
       const src = image ? safeUrl(image.url) : null;
@@ -107,7 +131,7 @@ function renderInline(text: string): ReactNode[] {
       const delimiter = token.startsWith("$$") && token.endsWith("$$") ? 2 : 1;
       nodes.push(renderMath(token.slice(delimiter, -delimiter), false, `math-${key++}`));
     } else if (token.startsWith("**")) {
-      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+      nodes.push(<strong key={key++}>{renderInline(token.slice(2, -2))}</strong>);
     } else {
       nodes.push(<code key={key++} className="md-inline-code">{token.slice(1, -1)}</code>);
     }
@@ -121,11 +145,57 @@ function splitTableRow(line: string): string[] {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|")) row = row.slice(0, -1);
-  const cells = row.split("|").map((cell) => cell.trim());
+  // S10/Y15：按字符扫描单元格，跳过反引号代码与 $...$/$$...$$ 数学片段里的 |，
+  // 同时保留转义 \| 的处理，避免行列式/绝对值公式被拆成多列。
+  const cells: string[] = [];
+  let buffer = "";
+  let inCode = false;
+  let mathDelimiter: "$" | "$$" | null = null;
+  let escaped = false;
+  for (let index = 0; index < row.length; index += 1) {
+    const char = row[index];
+    if (escaped) {
+      buffer += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      buffer += char;
+      escaped = true;
+      continue;
+    }
+    if (char === "`" && !mathDelimiter) {
+      inCode = !inCode;
+      buffer += char;
+      continue;
+    }
+    if (!inCode && char === "$") {
+      const doubleDollar = row[index + 1] === "$";
+      if (!mathDelimiter) {
+        mathDelimiter = doubleDollar ? "$$" : "$";
+        buffer += doubleDollar ? "$$" : "$";
+        if (doubleDollar) index += 1;
+        continue;
+      }
+      if (mathDelimiter === "$" || (mathDelimiter === "$$" && doubleDollar)) {
+        mathDelimiter = null;
+        buffer += mathDelimiter === "$$" ? "$$" : char;
+        if (doubleDollar) { buffer += "$"; index += 1; }
+        continue;
+      }
+    }
+    if (char === "|" && !inCode && !mathDelimiter) {
+      cells.push(buffer.trim());
+      buffer = "";
+      continue;
+    }
+    buffer += char;
+  }
+  cells.push(buffer.trim());
   // 容忍模型在行尾多写一个 |（|a|b||）或行首多写 |。
   while (cells.length > 0 && cells[0] === "") cells.shift();
   while (cells.length > 0 && cells[cells.length - 1] === "") cells.pop();
-  return cells;
+  return cells.map((cell) => cell.replace(/\\\|/g, "|"));
 }
 
 /** 兼容标准 GFM 分隔行，以及模型常见的 :--: / 空格 / 全角横线写法。 */
@@ -235,7 +305,7 @@ export function MarkdownText({ text }: { text: string }) {
 
     // 块级公式：支持单行 $$...$$，也支持跨行 $$ 包裹；流式未闭合时也先尝试渲染。
     const inlineBlockMath = /^\$\$(.*?)\$\$\s*$/.exec(trimmed);
-    if (inlineBlockMath) {
+    if (inlineBlockMath && inlineBlockMath[1].trim()) {
       flushParagraph(); flushList();
       blocks.push(renderMath(inlineBlockMath[1], true, `math-${blocks.length}`));
       continue;
@@ -248,10 +318,14 @@ export function MarkdownText({ text }: { text: string }) {
         if (lines[j].trim() === "$$") { closingLine = j; break; }
       }
       if (closingLine >= 0) {
-        flushParagraph(); flushList();
-        blocks.push(renderMath(lines.slice(i + 1, closingLine).join("\n"), true, `math-${blocks.length}`));
-        i = closingLine;
-        continue;
+        const mathSource = lines.slice(i + 1, closingLine).join("\n");
+        // Y15：$$$$ / $$ $$ / 空跨行块不吞掉原文，只有非空公式才渲染。
+        if (mathSource.trim()) {
+          flushParagraph(); flushList();
+          blocks.push(renderMath(mathSource, true, `math-${blocks.length}`));
+          i = closingLine;
+          continue;
+        }
       }
     }
 

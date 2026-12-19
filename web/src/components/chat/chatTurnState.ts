@@ -42,7 +42,11 @@ export function failedTurnOptions(
   selection: Record<string, number[]>,
   continueIds: string[],
 ): AttachmentTurnOptions {
-  return { selection, continueIds: [...continueIds] };
+  // Y14：深拷贝每个附件索引数组，避免失败快照与后续选中状态共享浅引用。
+  const selectionCopy = Object.fromEntries(
+    Object.entries(selection).map(([attachmentId, indices]) => [attachmentId, [...indices]]),
+  );
+  return { selection: selectionCopy, continueIds: [...continueIds] };
 }
 
 /** 从失败快照恢复 send 第三参；无快照时沿用默认推导。 */

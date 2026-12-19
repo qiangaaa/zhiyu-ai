@@ -116,6 +116,8 @@ export interface ChatAttachment {
   summary?: string;
   /** 文档分片数量；图片为 0。 */
   chunk_count?: number;
+  /** 后端由 storage_path 派生的稳定文件身份；克隆附件（新 ID）共享同一值。 */
+  content_key?: string;
 }
 
 /** 文档目录中的单个片段预览（正文由模型按需读取，前端只展示短预览）。 */

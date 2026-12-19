@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/Icon";
 import { attachmentApi } from "@/lib/api";
@@ -74,13 +74,51 @@ export function AttachmentDocumentDialog({
     return () => { active = false; };
   }, [attachment.id, selection]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+    /** S13：打开时聚焦对话框内首个可操作控件，关闭/卸载时归还焦点。 */
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const first = dialog?.querySelector<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    );
+    (first ?? dialog)?.focus();
+    return () => {
+      previousFocusRef.current?.focus?.();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+
+  /** S13：Escape 仅在对话框获得焦点时响应；Tab/Shift+Tab 在对话框内循环。 */
+  const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.offsetParent !== null);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const activeEl = document.activeElement;
+    if (event.shiftKey && (activeEl === first || !dialog.contains(activeEl))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && activeEl === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const total = outline?.chunks.length ?? 0;
   const selectedTokens = useMemo(() => {
@@ -118,7 +156,15 @@ export function AttachmentDocumentDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="chat-doc-dialog" role="dialog" aria-modal="true" aria-label={`附件阅读范围：${attachment.filename}`}>
+      <div
+        ref={dialogRef}
+        className="chat-doc-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`附件阅读范围：${attachment.filename}`}
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
+      >
         <header className="chat-doc-header">
           <div>
             <h3>附件阅读范围</h3>
