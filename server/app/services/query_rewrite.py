@@ -152,6 +152,21 @@ def article_headings(text: str) -> tuple[tuple[str, int], ...]:
     return tuple(headings)
 
 
+_LEGAL_INTENT_TERMS = (
+    "法规", "法律", "法条", "法典", "条例", "规定", "办法", "细则", "章程",
+    "司法解释", "判决", "合同编", "合同法", "劳动法", "刑法", "民法", "宪法",
+    "行政法", "诉讼法", "治安管理",
+)
+
+
+def is_legal_reference_query(text: str) -> bool:
+    """S5：判断查询是否有明确书名/法规意图，供 exact 候选是否豁免拒答阈值使用。"""
+    normalized = normalize(text or "")
+    if book_titles(normalized):
+        return True
+    return any(term in normalized for term in _LEGAL_INTENT_TERMS)
+
+
 def _book_name_variants(filename: str) -> tuple[str, ...]:
     """由文件名生成书名变体，容忍扩展名、年份括号与“中华人民共和国”前缀。"""
     name = normalize(filename or "")

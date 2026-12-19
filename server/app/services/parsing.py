@@ -1,4 +1,5 @@
 """文档解析与切片：PDF、DOCX、Markdown、TXT、表格、PPT、HTML 与 WPS。"""
+import logging
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from typing import BinaryIO
 from pypdf import PdfReader
 
 from app.core.responses import BizError
+
+logger = logging.getLogger("zhiyu.parsing")
 
 # 解析器数据源：本地路径或字节流。WPS 嗅探到 OOXML 内核后用流复用对应解析器。
 DocSource = str | BinaryIO
@@ -475,10 +478,20 @@ def _parse_wps(path: str) -> ParsedDocument:
             # 旧版 .et 通常是 BIFF/OLE2 表格，先复用已验收的 xls 解析器。
             try:
                 return _parse_xls(path)
-            except Exception:  # noqa: BLE001 无法识别时给出明确另存为提示
-                pass
+            except ImportError as exc:
+                logger.warning("旧版 .et 解析组件不可用：%s", exc)
+                raise ValueError("旧版 WPS 表格解析组件不可用，请用 WPS 另存为 .xlsx 后重试") from exc
+            except Exception as exc:  # noqa: BLE001 xlrd 异常类型不稳定，保留原因并给差异化提示
+                detail = str(exc).lower()
+                logger.warning("旧版 .et OLE2 解析失败：%s: %s", type(exc).__name__, str(exc)[:200])
+                if "encrypt" in detail or "password" in detail:
+                    raise ValueError("旧版 WPS 表格已加密，请解密后用 WPS 另存为 .xlsx 再上传") from exc
+                raise ValueError(
+                    "旧版 WPS 表格解析失败（可能损坏、加密或不是有效的 BIFF 工作簿），"
+                    "请用 WPS 另存为 .xlsx 后重试"
+                ) from exc
         raise ValueError(
-            "旧版 WPS 表格/演示二进制格式暂不支持，请用 WPS 另存为 .xlsx/.pptx 后重试"
+            "旧版 WPS 演示二进制格式暂不支持，请用 WPS 另存为 .pptx 后重试"
         )
     raise ValueError("无法识别的 WPS 文档格式，请另存为 docx/xlsx/pptx 后重试")
 

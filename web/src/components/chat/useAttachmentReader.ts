@@ -40,8 +40,26 @@ export function useAttachmentReader() {
   /** 清空所有手动阅读范围。 */
   const clearSelections = useCallback(() => setSelections({}), []);
 
+  /** S6：后端克隆附件记录后，把旧附件 ID 的选片范围迁移到新 ID。 */
+  const remapSelections = useCallback((mapping: Record<string, string>) => {
+    const entries = Object.entries(mapping).filter(([oldId, newId]) => oldId !== newId);
+    if (entries.length === 0) return;
+    setSelections((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const [oldId, newId] of entries) {
+        if (!(oldId in next)) continue;
+        const merged = new Set([...(next[newId] ?? []), ...next[oldId]]);
+        next[newId] = [...merged].sort((a, b) => a - b);
+        delete next[oldId];
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, []);
+
   return {
-    selections, setSelection, forgetSelection, clearSelections,
+    selections, setSelection, forgetSelection, clearSelections, remapSelections,
     browserAttachment, openDocument, closeDocument,
   };
 }

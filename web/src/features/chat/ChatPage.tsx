@@ -15,10 +15,12 @@ import { MarkdownText } from "@/components/common/MarkdownText";
 import { AttachmentDocumentDialog } from "@/components/chat/AttachmentReader";
 import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
 import {
+  clearFailedSession,
   dropTrailingFailedUserMessages,
   failedTurnOptions,
   resolvePendingTurn,
   retryTurnOptions,
+  storedAttachmentRemap,
   type AttachmentTurnOptions,
   type SendTurnOptions,
 } from "@/components/chat/chatTurnState";
@@ -348,8 +350,9 @@ export function ChatPage() {
   const {
     selections: attachmentSelections,
     setSelection: setAttachmentSelection,
-    forgetSelection,
-    browserAttachment,
+  forgetSelection,
+  remapSelections: remapAttachmentSelections,
+  browserAttachment,
     openDocument: openAttachmentDocument,
     closeDocument: closeAttachmentDocument,
   } = useAttachmentReader();
@@ -484,7 +487,7 @@ export function ChatPage() {
   }, []);
 
   /** 让当前流式回调失效并中止请求，同时清空流式中间态（保留输入框内容）。 */
-  const stopActiveStream = useCallback(() => {
+  const stopActiveStream = useCallback((clearVisibleFailure = false) => {
     streamSeqRef.current += 1;
     abort();
     activeStreamSessionRef.current = null;
@@ -492,14 +495,11 @@ export function ChatPage() {
     reasoningRef.current = "";
     refsRef.current = [];
     routeRef.current = null;
-    failedRef.current = {};
-    failedAttachmentsRef.current = {};
-    failedTurnOptionsRef.current = {};
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
     setRouteCategory(null);
-    setFailed(null);
+    if (clearVisibleFailure) setFailed(null);
   }, [abort]);
 
   /** 切换会话时只切换“可见”的流式状态，后台流的 ref 缓冲保持不动。 */
@@ -1107,7 +1107,7 @@ export function ChatPage() {
       activeStreamSessionRef.current && ids.includes(activeStreamSessionRef.current),
     );
     const nextSession = currentDeleted ? pickNextSession(visibleOrderedSessions, ids) : null;
-    if (currentDeleted || streamDeleted) stopActiveStream();
+    if (currentDeleted || streamDeleted) stopActiveStream(currentDeleted);
     setCompletedCounts((previous) => {
       const next = { ...previous };
       let changed = false;
@@ -1124,6 +1124,11 @@ export function ChatPage() {
       if (isBatch) await generalApi.batch({ ids, action: "delete" });
       else await generalApi.remove(ids[0]);
       const removed = new Set(ids);
+      for (const id of removed) {
+        clearFailedSession(
+          id, failedRef.current, failedAttachmentsRef.current, failedTurnOptionsRef.current,
+        );
+      }
       setSessions((prev) => prev.filter((session) => !removed.has(session.id)));
       setSelectedIds((prev) => {
         if (prev.size === 0) return prev;
@@ -1448,7 +1453,16 @@ export function ChatPage() {
               failedRef.current[sessionId] = content;
               failedAttachmentsRef.current[sessionId] = pendingAttachments;
               failedTurnOptionsRef.current[sessionId] = failedTurnOptions(pendingSelection, continueIds);
-              if (visible()) setFailed(content);
+              // S9：失败丢弃未落库的半截流式正文，与工作室页面统一，只保留失败气泡重试。
+              textRef.current = "";
+              reasoningRef.current = "";
+              refsRef.current = [];
+              if (visible()) {
+                setFailed(content);
+                setStreamText("");
+                setStreamReasoning("");
+                setStreamRefs([]);
+              }
               return;
             }
             if (event.type === "done") {
@@ -1462,6 +1476,8 @@ export function ChatPage() {
               try {
                 const list = await generalApi.messages(sessionId);
                 if (streamSeqRef.current !== seq) return;
+                // S6：后端可能把复用的旧附件克隆成新 ID，回读后迁移手动选片键。
+                remapAttachmentSelections(storedAttachmentRemap(list, content, pendingAttachments));
                 if (visible()) setMessages(list);
               } catch {
                 if (streamSeqRef.current !== seq) return;
@@ -1505,7 +1521,15 @@ export function ChatPage() {
             failedRef.current[sessionId] = content;
             failedAttachmentsRef.current[sessionId] = pendingAttachments;
             failedTurnOptionsRef.current[sessionId] = failedTurnOptions(pendingSelection, continueIds);
-            if (visibleSessionIdRef.current === sessionId) setFailed(content);
+            textRef.current = "";
+            reasoningRef.current = "";
+            refsRef.current = [];
+            if (visibleSessionIdRef.current === sessionId) {
+              setFailed(content);
+              setStreamText("");
+              setStreamReasoning("");
+              setStreamRefs([]);
+            }
           },
         },
       );

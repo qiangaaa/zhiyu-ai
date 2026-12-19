@@ -43,7 +43,7 @@ from app.models import (
     User,
 )
 from app.models.base import new_id
-from app.services import attachment_service, general_knowledge_service, retrieval_service, sse
+from app.services import attachment_service, general_knowledge_service, query_rewrite, retrieval_service, sse
 from app.services.compact_service import KEEP_RECENT_TURNS
 
 logger = logging.getLogger("zhiyu.chat")
@@ -261,13 +261,18 @@ async def _retrieve_context(
     """按绑定知识库检索；返回引用列表与 document_id→filename 映射。"""
     all_refs: list[dict] = []
     filenames: dict[str, str] = {}
+    intent_text = (
+        query_rewrite.rewrite(query, history_queries).text
+        if settings.retrieval_rewrite_enabled else query
+    )
+    legal_reference_query = query_rewrite.is_legal_reference_query(intent_text)
     for kb_id in _bound_kb_ids(db, assistant.id):
         hits = await retrieval_service.search_kb(
             db, user, kb_id, query, top_k=4, history_queries=history_queries
         )
         # S3 阈值拒答：没有任何向量证据达到阈值时，不给模型任何片段，
         # 避免它在无依据时硬答（refs=[] 会走"知识库无相关内容"分支）。
-        if retrieval_service.should_abstain(hits):
+        if retrieval_service.should_abstain(hits, exact_exempt=legal_reference_query):
             logger.info("会话检索拒答：kb=%s query=%s", kb_id, query[:40])
             continue
         refs = retrieval_service.hits_to_refs(hits)
@@ -458,7 +463,15 @@ def _persist_user_message(
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if last is not None and last.role == "user" and last.content == content:
+    reuse_last = last is not None and last.role == "user" and last.content == content
+    if reuse_last:
+        # S17：同内容还必须是同一组附件，否则“同文不同附件”的新问题不能复用旧消息。
+        requested_ids = {item.id for item in (attachments or [])}
+        existing_ids = set(db.execute(
+            select(ChatAttachment.id).where(ChatAttachment.message_id == last.id)
+        ).scalars().all())
+        reuse_last = requested_ids == existing_ids
+    if reuse_last:
         # 复用上一条失败的用户消息，附件在下方重新绑定到同一条消息。
         message = last
     else:
@@ -827,13 +840,14 @@ async def stream_reply_general(
     refs: list[dict] = []
     knowledge_system: str | None = None
     if hits:
-        refs = retrieval_service.hits_to_refs(hits)
+        now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
+        knowledge_system, prompt_hits = general_knowledge_service.build_system_prompt_and_hits(hits, now)
+        # S3：引用列表与 prompt 使用同一批已过滤/截断的 hits，避免编号错位或下发未入 prompt 的引用。
+        refs = retrieval_service.hits_to_refs(prompt_hits)
         for index, ref in enumerate(refs, start=1):
             ref["index"] = index
             doc = db.get(Document, ref["document_id"])
             ref["filename"] = doc.filename if doc else "未知文档"
-        now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
-        knowledge_system = general_knowledge_service.build_system_prompt(hits, now)
     else:
         stale_warning = general_knowledge_service.stale_kb_warning(db, route_result)
         if stale_warning:

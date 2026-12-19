@@ -70,7 +70,9 @@ _DOC_MAGICS: dict[str, tuple[bytes, ...]] = {
     ".xls": (_OLE2,),
 }
 _CHAPTER_LINE_RE = re.compile(
-    r"^第\s*[0-9零一二三四五六七八九十百千]+\s*[章节篇部](?:\s|[:：、.．]|$)"
+    # S2：允许“第一章总则”“第一部分 总则”等 WPS/法规常见无分隔写法；
+    # 单个“部”仍要求空白/标点/行尾，避免把“第一部手机”之类正文误判成标题。
+    r"^第\s*[0-9零一二三四五六七八九十百千]+\s*(?:部分|章|节|篇|部(?=[\s:：、.．]|$))"
 )
 
 # 同一路径的“引用检查 + unlink”串行化，避免两个删除事务都看到对方已被删而
@@ -166,8 +168,6 @@ def _parse_pages(path: Path, filename: str, mime: str) -> tuple[list[SimpleNames
             truncated = True
         pages.append(SimpleNamespace(page_no=page.page_no, text=text))
         total += len(text)
-        if total >= MAX_INDEXED_CHARS:
-            break
     if not pages:
         raise BizError(400, f"无法读取附件「{filename}」：未提取到文本内容")
     return pages, truncated, total
@@ -185,25 +185,70 @@ def _heading_from_line(line: str) -> str:
     return ""
 
 
-def _build_chunks(pages: list[SimpleNamespace], filename: str) -> list[dict[str, Any]]:
-    """把解析出的页面切成有上下文的片段，保留页码、章节标题与 token 数。"""
+def _heading_spans(content: str) -> list[tuple[str, int]]:
+    """返回片段内标题及相对片段开头的字符偏移，供切块和目录区间定位。"""
+    spans: list[tuple[str, int]] = []
+    offset = 0
+    for raw_line in content.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        title = _heading_from_line(line)
+        if title:
+            spans.append((title, offset))
+        offset += len(raw_line)
+    return spans
+
+
+def _chunk_segments(content: str) -> list[str]:
+    """S2：在标题行边界拆开跨章片段，避免同一片段把两个章节的目录区间叠在一起。"""
+    spans = _heading_spans(content)
+    starts = [offset for _title, offset in spans]
+    if not starts:
+        return [content]
+    starts = sorted(set(starts))
+    if starts[0] != 0:
+        starts.insert(0, 0)
+    segments: list[str] = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(content)
+        segment = content[start:end].strip()
+        if segment:
+            segments.append(segment)
+    return segments
+
+
+def _build_chunks_with_meta(
+    pages: list[SimpleNamespace], filename: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """切块并返回是否因段数上限丢弃后续内容，保证摘要/截断提示与实际索引一致。"""
     raw = parsing.chunk_pages(pages, CHUNK_CHARS, CHUNK_OVERLAP)
     chunks: list[dict[str, Any]] = []
     current_title = ""
-    for index, chunk in enumerate(raw[:MAX_ATTACHMENT_CHUNKS]):
-        content = (chunk.content or "").strip()
-        if not content:
+    truncated = False
+    source_windows = 0
+    for chunk in raw:
+        raw_content = (chunk.content or "").strip()
+        if not raw_content:
             continue
-        # 片段可能横跨两个章节；取片段内最后一个标题作为它所属章节，
-        # 这样“只读第 X 节”时能包含该章节的开头片段，不依赖固定字符窗口。
-        headings = [title for line in content.splitlines() if (title := _heading_from_line(line))]
-        if headings:
-            current_title = headings[-1]
-        chunks.append({
-            "index": index, "content": content, "page_no": chunk.page_no,
-            "tokens": estimate_tokens(content), "section_title": current_title,
-        })
-    return chunks
+        # 上限约束“源窗口”数：按标题拆子块是同一窗口的细分，不应反过来挤掉后续原窗口。
+        if source_windows >= MAX_ATTACHMENT_CHUNKS:
+            truncated = True
+            break
+        source_windows += 1
+        for content in _chunk_segments(raw_content):
+            # S2：片段按标题边界拆分后，每段最多一个章节标题，section_title 不再取整块最后一个。
+            headings = _heading_spans(content)
+            if headings:
+                current_title = headings[-1][0]
+            chunks.append({
+                "index": len(chunks), "content": content, "page_no": chunk.page_no,
+                "tokens": estimate_tokens(content), "section_title": current_title,
+            })
+    return chunks, truncated
+
+
+def _build_chunks(pages: list[SimpleNamespace], filename: str) -> list[dict[str, Any]]:
+    """兼容旧调用：只返回分片列表（是否截断由 _build_chunks_with_meta 告知存储层）。"""
+    return _build_chunks_with_meta(pages, filename)[0]
 
 
 def _file_summary(filename: str, pages: list[SimpleNamespace], chunk_count: int, truncated: bool) -> str:
@@ -211,8 +256,12 @@ def _file_summary(filename: str, pages: list[SimpleNamespace], chunk_count: int,
     text = "\n".join(page.text for page in pages)
     compact = re.sub(r"\s+", " ", text).strip()
     head = compact[:240] + ("…" if len(compact) > 240 else "")
-    note = "（超长文档仅前 200000 字建立索引）" if truncated else ""
-    summary = f"《{filename}》共 {chunk_count} 段，约 {len(text)} 字。开头摘要：{head}{note}"
+    if truncated:
+        # 页级/段级任一上限触发后都不能再把页文本总字数当成实际索引字数。
+        body = f"共 {chunk_count} 段（文档过长，仅部分内容建立索引）"
+    else:
+        body = f"共 {chunk_count} 段，约 {len(text)} 字"
+    summary = f"《{filename}》{body}。开头摘要：{head}"
     return summary[:HISTORY_SUMMARY_CHARS]
 
 
@@ -293,11 +342,13 @@ def _save_upload_bytes(
             if model_storage_path:
                 model_path = _safe_path(model_storage_path)
         else:
-            pages, truncated, _chars = _parse_pages(path, filename, mime)
-            chunks = _build_chunks(pages, filename)
+            pages, pages_truncated, _chars = _parse_pages(path, filename, mime)
+            chunks, chunks_truncated = _build_chunks_with_meta(pages, filename)
             if not chunks:
                 raise BizError(400, f"无法读取附件「{filename}」：未提取到文本内容")
-            summary = _file_summary(filename, pages, len(chunks), truncated)
+            summary = _file_summary(
+                filename, pages, len(chunks), pages_truncated or chunks_truncated
+            )
         extracted_text = None
         if chunks:
             extracted_text = "\n\n".join(item["content"] for item in chunks)[:MAX_EXTRACTED_CHARS]

@@ -14,10 +14,12 @@ import { MarkdownText } from "@/components/common/MarkdownText";
 import { AttachmentDocumentDialog } from "@/components/chat/AttachmentReader";
 import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
 import {
+  clearFailedSession,
   dropTrailingFailedUserMessages,
   failedTurnOptions,
   resolvePendingTurn,
   retryTurnOptions,
+  storedAttachmentRemap,
   type AttachmentTurnOptions,
   type SendTurnOptions,
 } from "@/components/chat/chatTurnState";
@@ -202,8 +204,9 @@ export function AppChatPage() {
   const {
     selections: attachmentSelections,
     setSelection: setAttachmentSelection,
-    forgetSelection,
-    browserAttachment,
+  forgetSelection,
+  remapSelections: remapAttachmentSelections,
+  browserAttachment,
     openDocument: openAttachmentDocument,
     closeDocument: closeAttachmentDocument,
   } = useAttachmentReader();
@@ -341,20 +344,22 @@ export function AppChatPage() {
     return groupSessions(visible);
   }, [sessions, search]);
 
-  /** 清空流式临时态（文本、引用、失败提示）并断开当前请求；停止、删除或重新加载前调用。 */
-  const resetStream = useCallback(() => {
+  /** 清空流式临时态并断开请求；默认全清（切应用），删除会话时可只清指定会话记录。 */
+  const resetStream = useCallback((clearFailedRecords = true, clearVisibleFailure = clearFailedRecords) => {
     streamSessionRef.current = null;
     abort();
     textRef.current = "";
     reasoningRef.current = "";
     refsRef.current = [];
-    failedRef.current = {};
-    failedAttachmentsRef.current = {};
-    failedTurnOptionsRef.current = {};
+    if (clearFailedRecords) {
+      failedRef.current = {};
+      failedAttachmentsRef.current = {};
+      failedTurnOptionsRef.current = {};
+    }
     setStreamText("");
     setStreamReasoning("");
     setStreamRefs([]);
-    setFailed(null);
+    if (clearVisibleFailure) setFailed(null);
     setLoadingMessages(false);
   }, [abort]);
 
@@ -530,8 +535,11 @@ export function AppChatPage() {
     creatingRef.current = true;
     setCreating(true);
     try {
-      messagesReqRef.current += 1;
+      // S12：创建与刷新列表两个 await 期间可能被 openSession/切应用/删除抢先，
+      // 用同一个消息请求序号做归属校验，过期创建结果不得覆盖当前会话。
+      const requestId = ++messagesReqRef.current;
       const session = await sessionApi.create(appId);
+      if (messagesReqRef.current !== requestId) return null;
       visibleSessionIdRef.current = session.id;
       clearSessionCompleted(session.id);
       restoreVisibleStream(session.id);
@@ -544,6 +552,7 @@ export function AppChatPage() {
       stickRef.current = true;
       // 刷新列表让新会话立刻出现在历史列；接口失败时退化为本地插入，保证当前会话可见。
       const list = await refreshSessions();
+      if (messagesReqRef.current !== requestId) return null;
       const fresh = list?.find((item) => item.id === session.id) ?? session;
       setCurrent(fresh);
       if (!list || !list.some((item) => item.id === fresh.id)) {
@@ -680,7 +689,11 @@ export function AppChatPage() {
             // 以服务端落库结果为准回读，避免本地闭包丢内容/引用。
             try {
               const list = await sessionApi.messages(sessionId);
-              if (streamSessionRef.current === sessionId && visible()) setMessages(list);
+              if (streamSessionRef.current === sessionId) {
+                // S6：复用旧附件被克隆新 ID 后，按本轮 pending 与已落库附件顺序迁移选片键。
+                remapAttachmentSelections(storedAttachmentRemap(list, content, pendingAttachments));
+                if (visible()) setMessages(list);
+              }
             } catch {
               // 回读失败时退化为本地追加，保住已显示内容。
               if (streamSessionRef.current === sessionId && visible() && textRef.current) {
@@ -891,11 +904,14 @@ export function AppChatPage() {
       await sessionApi.remove(target.id);
       setDeleteTarget(null);
       clearSessionCompleted(target.id);
+      clearFailedSession(
+        target.id, failedRef.current, failedAttachmentsRef.current, failedTurnOptionsRef.current,
+      );
       // 先在本地移除，刷新失败时也不会继续展示已删除会话。
       setSessions((prev) => prev.filter((item) => item.id !== target.id));
       if (wasCurrent || streamDeleted) {
         // 删除当前会话或后台流所属会话时，先中断流并清空流式内容。
-        resetStream();
+        resetStream(false, wasCurrent);
       }
       if (wasCurrent) {
         messagesReqRef.current += 1;

@@ -310,7 +310,7 @@ async def search_kb(
     return await _search_kb_content(db, kb_id, query, top_k, history_queries=history_queries)
 
 
-def should_abstain(hits: list[SearchHit]) -> bool:
+def should_abstain(hits: list[SearchHit], *, exact_exempt: bool = False) -> bool:
     """S3 阈值拒答：候选池里没有任何向量证据达到阈值就拒答。
 
     用 dense_score 而非 score——hybrid 的 RRF 分数无上限、不可比。
@@ -319,8 +319,9 @@ def should_abstain(hits: list[SearchHit]) -> bool:
     """
     if settings.retrieval_min_score <= 0:
         return False
-    # 精确条文直查是词面证据（没有 dense 分），不能因为阈值把它判成无依据。
-    if any(getattr(hit, "score_kind", "") == "exact" for hit in hits):
+    # S5：只有书名/法规意图查询才能用 exact 词面证据豁免阈值；普通问句里的
+    # “第一条建议”等噪声条号不能绕过拒答。
+    if exact_exempt and any(getattr(hit, "score_kind", "") == "exact" for hit in hits):
         return False
     dense_scores = [h.dense_score for h in hits if h.dense_score is not None]
     if not dense_scores:

@@ -11,8 +11,11 @@ from app.core.context_budget import estimate_tokens
 from app.core.responses import BizError
 from app.models import ChatAttachment, ChatAttachmentChunk, Message
 from app.services.attachment_limits import ATTACHMENT_CONTEXT_BUDGET_TOKENS, HISTORY_SUMMARY_CHARS
-from app.services.attachment_storage import _heading_from_line, _safe_path
+from app.services.attachment_storage import _heading_spans, _safe_path
 
+# 每片段实际输出还带“片段 n/总数·章节名·页码”元数据；按上限 40 字章节名估算，
+# 预留 80 token 才不会被小片段的数量累积放大、把后段相关片段挤出预算。
+_CHUNK_META_RESERVE_TOKENS = 80
 
 @dataclass
 class AttachmentContextResult:
@@ -90,13 +93,12 @@ def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
                 pages[-1]["chunk_count"] += 1
     # 目录从片段正文中识别所有标题行（不只依赖每片最后一个标题），这样
     # 同一片段里包含多个短章节时，每个章节仍能单独出现在目录里供勾选。
-    headings: list[tuple[str, int, int | None]] = []
+    headings: list[tuple[str, int, int | None, int]] = []
     last_title = ""
     for chunk in chunks:
-        for line in chunk.content.splitlines():
-            title = _heading_from_line(line)
-            if title and title != last_title:
-                headings.append((title, chunk.chunk_index, chunk.page_no))
+        for title, offset in _heading_spans(chunk.content):
+            if title != last_title:
+                headings.append((title, chunk.chunk_index, chunk.page_no, offset))
                 last_title = title
     sections: list[dict[str, Any]] = []
 
@@ -115,7 +117,7 @@ def outline(db: Session, row: ChatAttachment) -> dict[str, Any]:
         first_start = headings[0][1]
         if chunks[0].chunk_index < first_start:
             append_section("文档开头", chunks[0].chunk_index, first_start - 1)
-        for index, (title, start, _page) in enumerate(headings):
+        for index, (title, start, _page, _offset) in enumerate(headings):
             next_start = headings[index + 1][1] if index + 1 < len(headings) else None
             end = chunks[-1].chunk_index if next_start is None else max(start, next_start - 1)
             append_section(title, start, end)
@@ -202,7 +204,7 @@ def _select_relevant_chunks(
     for chunk in ranked:
         # 预留“〔片段 n/总数〕”标题的 token，避免选片时刚好塞满、按原文顺序
         # 输出时后面的高分片段反而因标题开销被丢弃（长文档唯一命中被前文挤出）。
-        cost = (chunk.token_count or estimate_tokens(chunk.content)) + 24
+        cost = (chunk.token_count or estimate_tokens(chunk.content)) + _CHUNK_META_RESERVE_TOKENS
         if used + cost > budget_tokens:
             continue
         selected.append(chunk)
@@ -211,16 +213,19 @@ def _select_relevant_chunks(
 
 
 def _select_in_order(
-    chunks: list[ChatAttachmentChunk], budget_tokens: int
+    chunks: list[ChatAttachmentChunk], budget_tokens: int,
+    *, stop_on_overflow: bool = False,
 ) -> list[ChatAttachmentChunk]:
-    """按原文顺序选取连续片段（手动选章/页与继续读取使用），并预留标题 token。"""
+    """按原文顺序选取片段；continue 模式遇超预算立即停止以保持连续阅读。"""
     if budget_tokens <= 0:
         return []
     selected: list[ChatAttachmentChunk] = []
     used = 0
     for chunk in sorted(chunks, key=lambda item: item.chunk_index):
-        cost = (chunk.token_count or estimate_tokens(chunk.content)) + 24
+        cost = (chunk.token_count or estimate_tokens(chunk.content)) + _CHUNK_META_RESERVE_TOKENS
         if used + cost > budget_tokens:
+            if stop_on_overflow:
+                break
             continue
         selected.append(chunk)
         used += cost
@@ -392,7 +397,7 @@ def build_current_context_result(
                 mode = "continue"
                 note = "所有片段已读取完毕"
             else:
-                chosen = _select_in_order(pending, chunk_budget)
+                chosen = _select_in_order(pending, chunk_budget, stop_on_overflow=True)
                 mode = "continue"
                 note = f"继续读取下一批片段（此前已读 {len(previously_read)}/{len(chunks)} 段）"
         elif total_tokens <= remaining - 8:

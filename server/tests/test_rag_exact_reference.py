@@ -184,10 +184,11 @@ def test_general_retrieve_skips_stale_embedding_index(client):
 
 
 def test_exact_hit_counts_as_retrieval_evidence(monkeypatch):
-    """无 dense 分的精确条文命中不应被最低分阈值误判为无依据。"""
+    """S5：只有法规/书名意图的 exact 命中才豁免最低分阈值；普通问句不豁免。"""
     monkeypatch.setattr(settings, "retrieval_min_score", 0.8)
     exact = SearchHit("c1", "d1", "第五百七十七条 合同解除。", None, 1.2, "exact", None)
-    assert retrieval_service.should_abstain([exact]) is False
+    assert retrieval_service.should_abstain([exact]) is True
+    assert retrieval_service.should_abstain([exact], exact_exempt=True) is False
 
 
 def test_retrieval_search_endpoint_prefers_exact_article(client, seeded_admin, monkeypatch):
