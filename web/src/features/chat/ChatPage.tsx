@@ -12,7 +12,10 @@ import {
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { MarkdownText } from "@/components/common/MarkdownText";
-import { AttachmentDocumentDialog } from "@/components/chat/AttachmentReader";
+import {
+  ConversationAttachmentRail,
+} from "@/components/chat/ConversationAttachmentRail";
+import { attachmentRailIdentity, type ConversationAttachmentFile } from "@/components/chat/attachmentRailUtils";
 import { ChatAttachmentDraftList, ChatAttachmentUploadButton, MessageAttachments } from "@/components/chat/ChatAttachmentViews";
 import {
   clearFailedSession,
@@ -406,6 +409,41 @@ export function ChatPage() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [attachmentRailCollapsed, setAttachmentRailCollapsed] = useState(false);
+
+  /** 本对话所有附件（输入框待发送在前，历史消息从新到旧）；克隆记录按文件指纹聚合。 */
+  const conversationFiles = useMemo<ConversationAttachmentFile[]>(() => {
+    const seen = new Set<string>();
+    const rows: ConversationAttachmentFile[] = [];
+    const add = (attachment: ChatAttachment, pending: boolean) => {
+      const identity = attachmentRailIdentity(attachment);
+      if (seen.has(identity)) return;
+      seen.add(identity);
+      rows.push({ attachment, pending });
+    };
+    for (const attachment of attachments) add(attachment, true);
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      for (const attachment of messages[index].attachments ?? []) add(attachment, false);
+    }
+    return rows;
+  }, [attachments, messages]);
+
+  /** 切换会话后关闭旧会话的文件详情，避免附件栏还停留在上一会话的文件上。 */
+  useEffect(() => {
+    closeAttachmentDocument();
+  }, [current?.id, closeAttachmentDocument]);
+
+  /** 当前详情附件若因发送/克隆换了代表 ID，自动跟随到同指纹的最新附件或关闭详情。 */
+  useEffect(() => {
+    if (!browserAttachment) return;
+    if (conversationFiles.some(({ attachment }) => attachment.id === browserAttachment.id)) return;
+    const identity = attachmentRailIdentity(browserAttachment);
+    const replacement = conversationFiles.find(
+      ({ attachment }) => attachmentRailIdentity(attachment) === identity,
+    )?.attachment;
+    if (replacement) openAttachmentDocument(replacement);
+    else closeAttachmentDocument();
+  }, [browserAttachment, conversationFiles, closeAttachmentDocument, openAttachmentDocument]);
 
   // ── DOM 与流式/请求序号引用 ──────────────────────────────────
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1551,16 +1589,24 @@ export function ChatPage() {
     void send(failed, retryAttachments, retryTurnOptions(options));
   };
 
-  /** 应用目录中的选择：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */
-  const applyAttachmentDocumentSelection = (indices: number[]) => {
-    if (!browserAttachment) return;
+  /** 打开右侧附件栏并定位到文件：消息/历史克隆按文件指纹归一到当前代表附件。 */
+  const openRailAttachment = (attachment: ChatAttachment) => {
+    const identity = attachmentRailIdentity(attachment);
+    const representative = conversationFiles.find(
+      (item) => attachmentRailIdentity(item.attachment) === identity,
+    )?.attachment ?? attachment;
+    setAttachmentRailCollapsed(false);
+    openAttachmentDocument(representative);
+  };
+
+  /** 应用右侧栏的手动选片：有勾选则加入草稿并手动选片；清空则恢复自动按问题检索。 */
+  const applyAttachmentDocumentSelection = (attachment: ChatAttachment, indices: number[]) => {
     if (indices.length > 0) {
-      setAttachmentSelection(browserAttachment.id, indices);
-      addExistingAttachment(browserAttachment);
+      setAttachmentSelection(attachment.id, indices);
+      addExistingAttachment(attachment);
     } else {
-      forgetSelection(browserAttachment.id);
+      forgetSelection(attachment.id);
     }
-    closeAttachmentDocument();
   };
 
   /** 从已发送消息的阅读进度继续读取下一批：只提交该附件并让后端按历史已读选下一批。 */
@@ -1867,7 +1913,7 @@ export function ChatPage() {
           </div>
         </aside>
 
-              <main className="gc-main">
+              <main className={cn("gc-main", conversationFiles.length > 0 && "has-attachment-rail")}>
                 <ChatSkyBackdrop />
                 <section className="gc-chat-col">
             <div className="gc-thread-head">
@@ -1921,7 +1967,7 @@ export function ChatPage() {
                                 <MessageAttachments
                                   attachments={message.attachments}
                                   attachmentContext={message.attachment_context}
-                                  onOpenDocument={openAttachmentDocument}
+                                  onOpenDocument={openRailAttachment}
                                   onContinue={continueAttachmentReading}
                                   busy={streaming}
                                 />
@@ -2038,7 +2084,7 @@ export function ChatPage() {
                   uploading={attachmentsUploading}
                   onRemove={(id) => { removeAttachment(id); forgetSelection(id); }}
                   selectionCounts={attachmentSelectionCounts}
-                  onOpenDocument={openAttachmentDocument}
+                  onOpenDocument={openRailAttachment}
                 />
                 <textarea
                   ref={textareaRef}
@@ -2123,6 +2169,18 @@ export function ChatPage() {
               </div>
             </div>
           </section>
+          {conversationFiles.length > 0 ? (
+            <ConversationAttachmentRail
+              files={conversationFiles}
+              activeAttachment={browserAttachment}
+              selections={attachmentSelections}
+              collapsed={attachmentRailCollapsed}
+              onToggleCollapsed={() => setAttachmentRailCollapsed((value) => !value)}
+              onOpenFile={openRailAttachment}
+              onCloseFile={closeAttachmentDocument}
+              onApply={applyAttachmentDocumentSelection}
+            />
+          ) : null}
         </main>
       </div>
 
@@ -2428,14 +2486,6 @@ export function ChatPage() {
           </div>
         </div>,
         document.body,
-      ) : null}
-      {browserAttachment ? (
-        <AttachmentDocumentDialog
-          attachment={browserAttachment}
-          selection={attachmentSelections[browserAttachment.id]}
-          onApply={applyAttachmentDocumentSelection}
-          onClose={closeAttachmentDocument}
-        />
       ) : null}
     </div>
   );
