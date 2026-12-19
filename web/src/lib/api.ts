@@ -1,4 +1,4 @@
-import type { AdminUser, AiModel, Assistant, AttachmentOutline, AuthPayload, ChatAttachment, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
+import type { AdminUser, AiModel, Assistant, AttachmentOutline, AuthPayload, ChatAttachment, ChatMessage, ChatSession, CollabBlockItem, CollabFriendRelation, CollabFriendRequestItem, CollabUserBrief, ConversationGroup, GeneralKbCategory, InternalKbInfo, KbDocument, KnowledgeBase, LandingPage, MePayload, ModelProvider, NotificationItem, NotificationPage, ProfilePayload, RegistrationInvite, RegistrationSettings, RetrievalHit, StatsOverview, SystemNotice, SystemNoticeInput, Theme, TrendPoint, User, UserSettings } from "@/types";
 
 const API_PREFIX = "/api/v1";
 let accessToken: string | null = null;
@@ -345,6 +345,14 @@ export const generalAdminApi = {
   }) => request<{ id: string; name: string }>(`/general/admin/categories/${categoryId}/knowledge-bases`, {
     method: "POST", body: JSON.stringify(body),
   }),
+  /** 读取分类下内部知识库的切片参数与嵌入模型快照（管理员）。 */
+  knowledgeBase: (categoryId: string) =>
+    request<InternalKbInfo>(`/general/admin/categories/${categoryId}/knowledge-base`),
+  /** 修改内部知识库切片参数；仅对之后上传或重建索引的文档生效。 */
+  updateKnowledgeBase: (kbId: string, body: { chunk_size?: number; chunk_overlap?: number }) =>
+    request<InternalKbInfo>(`/general/admin/knowledge-bases/${kbId}`, {
+      method: "PATCH", body: JSON.stringify(body),
+    }),
   documents: (categoryId: string) =>
     request<KbDocument[]>(`/general/admin/categories/${categoryId}/documents`),
   upload: (kbId: string, files: FileList | File[]) => {

@@ -356,6 +356,64 @@
 .ik-btn.primary { color: #fff; background: linear-gradient(135deg, #4d6cff, #2e4cff); box-shadow: 0 8px 18px rgba(46, 76, 255, 0.24); }
 .ik-btn.primary:hover { background: linear-gradient(135deg, #4262fb, #2643f0); }
 
+/* 内部知识库切片参数（与个人知识库“高级设置”同一套字段：chunk_size / chunk_overlap）。 */
+.ik-kb-adv {
+  flex: none;
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e6ecf7;
+  background: #fff;
+}
+.ik-kb-adv-create { width: min(520px, 100%); margin-top: 10px; text-align: left; }
+.ik-kb-adv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 9.5px; color: #5f6d84; }
+.ik-kb-adv-label { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: #2b3852; }
+.ik-kb-adv-label .icon { width: 11px; height: 11px; color: #5a6cf0; }
+.ik-kb-adv-value { color: #2b3852; font-weight: 600; }
+.ik-kb-adv-note { flex: 1 1 180px; font-size: 8.5px; color: #8c99ae; line-height: 1.5; }
+.ik-kb-adv-edit {
+  margin-left: auto;
+  padding: 0 4px;
+  font-size: 9px;
+  color: #3d5af0;
+  background: none;
+  cursor: pointer;
+}
+.ik-kb-adv-edit:hover { text-decoration: underline; }
+.ik-kb-adv-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 10px;
+  color: #3b4a66;
+  background: none;
+  cursor: pointer;
+}
+.ik-kb-adv-toggle span { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.ik-kb-adv-toggle em { font-style: normal; font-size: 8.5px; color: #8c99ae; }
+.ik-kb-adv-body { margin-top: 8px; }
+.ik-kb-adv-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 8px; }
+.ik-kb-adv-field { flex: 1 1 170px; display: flex; flex-direction: column; gap: 3px; font-size: 9px; color: #4c5a74; }
+.ik-kb-adv-field span { font-weight: 600; }
+.ik-kb-adv-field input {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid #dfe6f3;
+  background: #fff;
+  font-size: 10px;
+  color: #2b3650;
+  outline: none;
+}
+.ik-kb-adv-field input:focus { border-color: rgba(93, 118, 255, 0.62); box-shadow: 0 0 0 3px rgba(59, 91, 253, 0.08); }
+.ik-kb-adv-field em { font-style: normal; font-size: 8px; color: #98a3b5; line-height: 1.4; }
+.ik-kb-adv-actions { display: flex; gap: 6px; }
+.ik-kb-adv-hint { margin: 7px 0 0; font-size: 8.5px; line-height: 1.5; color: #98a3b5; }
+
 /* 生产页面中空态直接渲染，不依赖旧的页头状态类。 */
 .ik-empty-kb { display: flex; }
 .ik-btn .icon { width: 12px; height: 12px; }

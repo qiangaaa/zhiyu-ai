@@ -31,6 +31,18 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_CATEGORY_NAME_BYTES = 60;
 const MAX_CATEGORY_DESC_BYTES = 500;
 const MAX_KB_NAME_BYTES = 120;
+const DEFAULT_KB_CHUNK_SIZE = "500";
+const DEFAULT_KB_CHUNK_OVERLAP = "50";
+
+/** 校验内部知识库切片参数（与个人知识库高级设置一致）；失败返回中文提示，成功返回数值。 */
+function parseChunkSettings(sizeText: string, overlapText: string): { size: number; overlap: number } | string {
+  const size = Number(sizeText);
+  const overlap = Number(overlapText);
+  if (!Number.isInteger(size) || size < 100 || size > 2000) return "切片长度需为 100–2000 的整数";
+  if (!Number.isInteger(overlap) || overlap < 0 || overlap > 500) return "重叠长度需为 0–500 的整数";
+  if (overlap > Math.floor(size / 2)) return "重叠长度不能超过切片长度的一半";
+  return { size, overlap };
+}
 
 type DocStatusFilter = "all" | "processing" | "ready" | "failed";
 type CategoryModalMode = "create" | "edit";
@@ -145,6 +157,13 @@ export function InternalKnowledgePage() {
 
   const [kbName, setKbName] = useState("");
   const [creatingKb, setCreatingKb] = useState(false);
+  const [kbChunkSize, setKbChunkSize] = useState(DEFAULT_KB_CHUNK_SIZE);
+  const [kbChunkOverlap, setKbChunkOverlap] = useState(DEFAULT_KB_CHUNK_OVERLAP);
+  const [kbAdvancedOpen, setKbAdvancedOpen] = useState(false);
+  const [editingKbParams, setEditingKbParams] = useState(false);
+  const [editKbSize, setEditKbSize] = useState("");
+  const [editKbOverlap, setEditKbOverlap] = useState("");
+  const [savingKbParams, setSavingKbParams] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [reindexingId, setReindexingId] = useState<string | null>(null);
@@ -191,11 +210,23 @@ export function InternalKnowledgePage() {
   const docsLoading = hasKb && docsQuery.isLoading;
   const docsError = hasKb && docsQuery.isError;
 
+  // 当前分类内部知识库的切片参数与嵌入模型快照（只读展示，可在面板内编辑切片参数）。
+  const kbInfoQuery = useQuery({
+    queryKey: ["general-kb-info", active?.id],
+    queryFn: () => generalAdminApi.knowledgeBase(active!.id),
+    enabled: hasKb,
+  });
+  const kbInfo = kbInfoQuery.data;
+
   // 切换分类时清空资料搜索与筛选，避免把上一个分类的条件带过来。
   useEffect(() => {
     setDocQuery("");
     setDocFilter("all");
     setMoreOpen(false);
+    setEditingKbParams(false);
+    setKbAdvancedOpen(false);
+    setKbChunkSize(DEFAULT_KB_CHUNK_SIZE);
+    setKbChunkOverlap(DEFAULT_KB_CHUNK_OVERLAP);
   }, [active?.id]);
 
   const filteredCategories = useMemo(() => {
@@ -262,6 +293,10 @@ export function InternalKnowledgePage() {
     setActiveId(category.id);
     setKbName("");
     setMoreOpen(false);
+    setEditingKbParams(false);
+    setKbAdvancedOpen(false);
+    setKbChunkSize(DEFAULT_KB_CHUNK_SIZE);
+    setKbChunkOverlap(DEFAULT_KB_CHUNK_OVERLAP);
   }, []);
 
   const openCreateModal = useCallback(() => {
@@ -412,17 +447,54 @@ export function InternalKnowledgePage() {
       toast("知识库名称过长，请控制在 120 字节以内");
       return;
     }
+    const chunkSettings = parseChunkSettings(kbChunkSize, kbChunkOverlap);
+    if (typeof chunkSettings === "string") {
+      toast(chunkSettings);
+      return;
+    }
     setCreatingKb(true);
     try {
-      await generalAdminApi.createKb(active.id, { name });
+      await generalAdminApi.createKb(active.id, {
+        name,
+        chunk_size: chunkSettings.size,
+        chunk_overlap: chunkSettings.overlap,
+      });
       toast("内部知识库已创建");
       setKbName("");
+      setKbAdvancedOpen(false);
+      setKbChunkSize(DEFAULT_KB_CHUNK_SIZE);
+      setKbChunkOverlap(DEFAULT_KB_CHUNK_OVERLAP);
       await qc.invalidateQueries({ queryKey: ["general-kb-categories"] });
       await qc.invalidateQueries({ queryKey: ["general-kb-docs", active.id] });
     } catch (error) {
       toast(errorText(error, "创建内部知识库失败，请稍后重试"));
     } finally {
       setCreatingKb(false);
+    }
+  };
+
+  /** 保存内部知识库切片参数；嵌入模型快照只读，不随此请求修改。 */
+  const handleSaveKbParams = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!active?.kb_id || savingKbParams) return;
+    const chunkSettings = parseChunkSettings(editKbSize, editKbOverlap);
+    if (typeof chunkSettings === "string") {
+      toast(chunkSettings);
+      return;
+    }
+    setSavingKbParams(true);
+    try {
+      await generalAdminApi.updateKnowledgeBase(active.kb_id, {
+        chunk_size: chunkSettings.size,
+        chunk_overlap: chunkSettings.overlap,
+      });
+      toast("切片参数已保存，仅对之后上传或重建索引的文档生效");
+      setEditingKbParams(false);
+      await qc.invalidateQueries({ queryKey: ["general-kb-info", active.id] });
+    } catch (error) {
+      toast(errorText(error, "保存切片参数失败，请稍后重试"));
+    } finally {
+      setSavingKbParams(false);
     }
   };
 
@@ -758,6 +830,59 @@ export function InternalKnowledgePage() {
                     <span className="ik-chip blue"><Icon name="layers" size="sm" />优先级 {active.priority}</span>
                   </div>
 
+                  {hasKb && kbInfo ? (
+                    <div className="ik-kb-adv">
+                      <div className="ik-kb-adv-row">
+                        <span className="ik-kb-adv-label"><Icon name="sparkles" size="sm" />嵌入模型快照（只读）</span>
+                        <span className="ik-kb-adv-value">{kbInfo.embedding_model} · {kbInfo.embedding_dim} 维</span>
+                        <span className="ik-kb-adv-note">创建后不可修改，更换嵌入模型需要新建知识库</span>
+                      </div>
+                      {editingKbParams ? (
+                        <form className="ik-kb-adv-form" onSubmit={handleSaveKbParams}>
+                          <label className="ik-kb-adv-field">
+                            <span>切片长度 chunk_size</span>
+                            <input
+                              type="number" min={100} max={2000} step={1}
+                              value={editKbSize} onChange={(event) => setEditKbSize(event.target.value)}
+                              aria-label="切片长度 chunk_size" disabled={savingKbParams}
+                            />
+                            <em>100 – 2000，按字符数切片。</em>
+                          </label>
+                          <label className="ik-kb-adv-field">
+                            <span>重叠长度 chunk_overlap</span>
+                            <input
+                              type="number" min={0} max={500} step={1}
+                              value={editKbOverlap} onChange={(event) => setEditKbOverlap(event.target.value)}
+                              aria-label="重叠长度 chunk_overlap" disabled={savingKbParams}
+                            />
+                            <em>0 – 500，且不超过切片长度的一半。</em>
+                          </label>
+                          <div className="ik-kb-adv-actions">
+                            <button type="button" className="ik-btn ghost" disabled={savingKbParams} onClick={() => setEditingKbParams(false)}>取消</button>
+                            <button type="submit" className="ik-btn primary" disabled={savingKbParams}>
+                              {savingKbParams ? "保存中…" : "保存参数"}
+                            </button>
+                          </div>
+                          <p className="ik-kb-adv-hint">修改切片参数后，仅对之后上传或重新索引的文档生效，已有切片不会自动重切。</p>
+                        </form>
+                      ) : (
+                        <div className="ik-kb-adv-row">
+                          <span className="ik-kb-adv-label"><Icon name="sliders" size="sm" />切片参数</span>
+                          <span className="ik-kb-adv-value">chunk {kbInfo.chunk_size} / overlap {kbInfo.chunk_overlap}</span>
+                          <button
+                            type="button"
+                            className="ik-kb-adv-edit"
+                            onClick={() => {
+                              setEditKbSize(String(kbInfo.chunk_size));
+                              setEditKbOverlap(String(kbInfo.chunk_overlap));
+                              setEditingKbParams(true);
+                            }}
+                          >编辑切片参数</button>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
                   {hasKb ? (
                     <div className="ik-section-head">
                       <div className="ik-section-title">内部资料 <span className="count">{activeDocsStatusText}</span></div>
@@ -784,6 +909,46 @@ export function InternalKnowledgePage() {
                             <Icon name="plus" size="sm" />{creatingKb ? "创建中…" : "创建内部知识库"}
                           </button>
                         </form>
+                        <div className="ik-kb-adv ik-kb-adv-create">
+                          <button
+                            type="button"
+                            className="ik-kb-adv-toggle"
+                            aria-expanded={kbAdvancedOpen}
+                            onClick={() => setKbAdvancedOpen((open) => !open)}
+                          >
+                            <span><Icon name="sliders" size="sm" />高级设置（切片参数）</span>
+                            <em>默认 chunk 500 / overlap 50</em>
+                          </button>
+                          {kbAdvancedOpen ? (
+                            <div className="ik-kb-adv-body">
+                              <div className="ik-kb-adv-row">
+                                <span className="ik-kb-adv-label"><Icon name="sparkles" size="sm" />嵌入模型快照（只读）</span>
+                                <span className="ik-kb-adv-note">创建时按系统当前嵌入模型记录，创建后不可修改</span>
+                              </div>
+                              <div className="ik-kb-adv-form">
+                                <label className="ik-kb-adv-field">
+                                  <span>切片长度 chunk_size</span>
+                                  <input
+                                    type="number" min={100} max={2000} step={1}
+                                    value={kbChunkSize} onChange={(event) => setKbChunkSize(event.target.value)}
+                                    aria-label="新知识库切片长度 chunk_size" disabled={creatingKb}
+                                  />
+                                  <em>100 – 2000，按字符数切片。</em>
+                                </label>
+                                <label className="ik-kb-adv-field">
+                                  <span>重叠长度 chunk_overlap</span>
+                                  <input
+                                    type="number" min={0} max={500} step={1}
+                                    value={kbChunkOverlap} onChange={(event) => setKbChunkOverlap(event.target.value)}
+                                    aria-label="新知识库重叠长度 chunk_overlap" disabled={creatingKb}
+                                  />
+                                  <em>0 – 500，且不超过切片长度的一半。</em>
+                                </label>
+                              </div>
+                              <p className="ik-kb-adv-hint">修改切片参数后，仅对之后上传或重新索引的文档生效，已有切片不会自动重切。</p>
+                            </div>
+                          ) : null}
+                        </div>
                         <div className="ik-empty-kb-hint">创建后可在本页上传文档并管理索引；<b>分类删除不会删除知识库与文档</b>。</div>
                       </div>
                     ) : (

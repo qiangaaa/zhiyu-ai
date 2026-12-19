@@ -188,6 +188,19 @@ export interface GeneralKbCategory {
   priority: number;
 }
 
+/** 内部知识库概览：切片参数可由管理员调整，嵌入模型为创建时的只读快照。 */
+export interface InternalKbInfo {
+  id: string;
+  name: string;
+  description: string;
+  chunk_size: number;
+  chunk_overlap: number;
+  embedding_model: string;
+  embedding_dim: number;
+  doc_count: number;
+  size_bytes: number;
+}
+
 export type SseEvent =
   | { type: "route"; data: { category: string } }
   | { type: "reference"; data: MessageReferenceItem & { index: number } }

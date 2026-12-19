@@ -18,7 +18,13 @@ from app.core.route_rules import validate_rules
 from app.core.responses import BizError, ok
 from app.models import Document, GeneralKbCategory, KnowledgeBase, TaskRecord, User
 from app.models.base import new_id
-from app.schemas.general_admin import CategoryCreate, CategoryOut, CategoryPatch, InternalKbCreate
+from app.schemas.general_admin import (
+    CategoryCreate,
+    CategoryOut,
+    CategoryPatch,
+    InternalKbCreate,
+    InternalKbPatch,
+)
 from app.services import document_service
 
 router = APIRouter(prefix="/general/admin", tags=["general-admin"])
@@ -61,6 +67,21 @@ def _get_internal_kb(db: Session, kb_id: str | None) -> KnowledgeBase:
 
 def _out(category: GeneralKbCategory) -> dict:
     return CategoryOut.model_validate(category).model_dump(mode="json")
+
+
+def _kb_view(kb: KnowledgeBase) -> dict:
+    """内部知识库的只读概览：切片参数、嵌入模型快照与统计。"""
+    return {
+        "id": kb.id,
+        "name": kb.name,
+        "description": kb.description or "",
+        "chunk_size": kb.chunk_size,
+        "chunk_overlap": kb.chunk_overlap,
+        "embedding_model": kb.embedding_model,
+        "embedding_dim": kb.embedding_dim,
+        "doc_count": kb.doc_count,
+        "size_bytes": kb.size_bytes,
+    }
 
 
 @router.get("/categories")
@@ -202,6 +223,44 @@ def create_internal_kb(
     category.kb_id = kb.id
     db.commit()
     return ok({"id": kb.id, "name": kb.name, "category_id": category.id})
+
+
+@router.get("/categories/{category_id}/knowledge-base")
+def get_internal_kb(
+    category_id: str,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """读取分类下内部知识库的当前切片参数与嵌入模型快照（供管理页展示/编辑）。"""
+    category = _get_category(db, category_id)
+    return ok(_kb_view(_get_internal_kb(db, category.kb_id)))
+
+
+@router.patch("/knowledge-bases/{kb_id}")
+def update_internal_kb(
+    kb_id: str,
+    payload: InternalKbPatch,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """修改内部知识库切片参数；仅对之后上传或重建索引的文档生效。
+
+    与个人知识库保持同一约束：chunk_size 100–2000、chunk_overlap 0–500，
+    且重叠长度不能超过切片长度的一半。嵌入模型快照只读，不在此处修改。
+    """
+    kb = _get_internal_kb(db, kb_id)
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise BizError(400, "没有需要修改的切片参数")
+    size = data.get("chunk_size", kb.chunk_size)
+    overlap = data.get("chunk_overlap", kb.chunk_overlap)
+    if overlap > size // 2:
+        raise BizError(400, "重叠长度不能超过切片长度的一半（避免切片数爆炸）")
+    for field, value in data.items():
+        setattr(kb, field, value)
+    db.commit()
+    db.refresh(kb)
+    return ok(_kb_view(kb))
 
 
 @router.get("/categories/{category_id}/documents")

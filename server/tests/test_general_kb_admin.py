@@ -229,3 +229,40 @@ def test_ordinary_kb_name_byte_limit(client, seeded_admin):
     r = client.post("/api/v1/knowledge-bases", headers=h,
                     json={"name": "我的知识库" * 10})
     assert r.status_code == 422
+
+
+def test_internal_kb_chunk_settings_read_and_patch(client, seeded_admin):
+    """管理员可读取并修改内部知识库切片参数；非法重叠被拒；嵌入模型快照保持只读。"""
+    gen, db = _session(client)
+    try:
+        _ensure_system(db)
+    finally:
+        db.close()
+        gen.close()
+    h = _headers(client, seeded_admin["username"], seeded_admin["password"])
+    category = client.post(f"{ADMIN}/categories", headers=h, json={"name": "切片参数"}).json()["data"]
+    created = client.post(f"{ADMIN}/categories/{category['id']}/knowledge-bases", headers=h, json={
+        "name": "切片参数库", "chunk_size": 300, "chunk_overlap": 30,
+    })
+    assert created.status_code == 200, created.text
+    kb_id = created.json()["data"]["id"]
+
+    info = client.get(f"{ADMIN}/categories/{category['id']}/knowledge-base", headers=h)
+    assert info.status_code == 200, info.text
+    data = info.json()["data"]
+    assert data["chunk_size"] == 300 and data["chunk_overlap"] == 30
+    assert data["embedding_model"] and data["embedding_dim"] > 0
+
+    bad = client.patch(f"{ADMIN}/knowledge-bases/{kb_id}", headers=h, json={
+        "chunk_size": 500, "chunk_overlap": 400,
+    })
+    assert bad.status_code == 400
+    patched = client.patch(f"{ADMIN}/knowledge-bases/{kb_id}", headers=h, json={
+        "chunk_size": 800, "chunk_overlap": 100,
+    })
+    assert patched.status_code == 200, patched.text
+    updated = patched.json()["data"]
+    assert updated["chunk_size"] == 800 and updated["chunk_overlap"] == 100
+    # 嵌入模型快照只读：修改切片参数不影响它。
+    assert updated["embedding_model"] == data["embedding_model"]
+    assert updated["embedding_dim"] == data["embedding_dim"]

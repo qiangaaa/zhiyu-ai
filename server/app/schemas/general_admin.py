@@ -67,3 +67,10 @@ class InternalKbCreate(BaseModel):
     @classmethod
     def description_bytes(cls, value: str) -> str:
         return _check_db_bytes(value, 500, "知识库描述") or value
+
+
+class InternalKbPatch(BaseModel):
+    """内部知识库切片参数修改：两项均可选，由接口按合并后的值校验重叠上限。"""
+
+    chunk_size: int | None = Field(default=None, ge=100, le=2000)
+    chunk_overlap: int | None = Field(default=None, ge=0, le=500)

@@ -199,11 +199,16 @@ def _truncation_notice(content: str) -> str:
         notice = f"\n```{notice}"
     return notice
 
-# 通用对话始终注入的语言约束，避免模型无约束地混用英文单词。
+# 通用对话始终注入的身份与约束：声明为「翊鸣大模型」，并禁止对内部事实编造数据。
 GENERAL_LANGUAGE_SYSTEM_PROMPT = (
-    "你是本单位内部 AI 助手。默认使用简体中文回答；"
+    "你是「翊鸣大模型」，本单位部署的离线智能助手。默认使用简体中文回答；"
     "除必要的专有名词、代码、文件名、命令、缩写，或用户明确要求其他语言外，"
     "不要使用英文单词或整句英文。"
+    "涉及本单位内部事实（制度、政策、组织、人员、经营与统计数据等）时，"
+    "只能依据本轮提供的内部资料片段或用户上传的附件回答；"
+    "没有提供资料或资料未覆盖时，必须明确说明「内部资料未覆盖」，"
+    "不得用通用知识、估算、推测或编造数字来回答。"
+    "用户询问你的身份时，回答你是翊鸣大模型。"
 )
 
 
@@ -879,7 +884,13 @@ async def stream_reply_general(
     knowledge_system: str | None = None
     if hits:
         now = datetime.now(ZoneInfo(settings.timezone)).strftime("%Y-%m-%d %H:%M:%S")
-        knowledge_system, prompt_hits = general_knowledge_service.build_system_prompt_and_hits(hits, now)
+        # 从检索片段（必要时取命中知识库的首批片段）识别所服务的单位名称，写入身份提示。
+        unit_name = general_knowledge_service.resolve_unit_name(
+            db, hits, route_result.category.kb_id if route_result.category else None,
+        )
+        knowledge_system, prompt_hits = general_knowledge_service.build_system_prompt_and_hits(
+            hits, now, unit_name=unit_name,
+        )
         # S3：引用列表与 prompt 使用同一批已过滤/截断的 hits，避免编号错位或下发未入 prompt 的引用。
         refs = retrieval_service.hits_to_refs(prompt_hits)
         for index, ref in enumerate(refs, start=1):
