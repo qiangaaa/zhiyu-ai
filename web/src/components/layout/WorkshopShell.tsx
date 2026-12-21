@@ -183,7 +183,7 @@ export function WorkshopShell() {
             </div>
           </div>
         </aside>
-        <div className={cn("ws-content", (section === "collab" || section === "agent") && "ws-content-legacy")}>
+          <div className={cn("ws-content", section === "agent" && "ws-content-legacy")}>
           {sidebarCollapsed ? (
             <button
               type="button"

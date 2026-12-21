@@ -1,168 +1,227 @@
-/* 协作页（好友/好友对话）前端样式，复用现有主题变量，不覆盖全局类。 */
-.top-nav .nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:99px;background:var(--danger);color:#fff;font-size:9px;font-weight:700;padding:0 4px;line-height:1}
-.collab-page{flex:1;min-height:0;display:flex;flex-direction:column;padding:22px 30px 26px;overflow:hidden}
-.collab-page .page-head{margin-bottom:16px}
-.collab-page .page-head h1{font-size:23px}
-.collab-page .page-head p{font-size:13px}
+/* 协作页（联系人 / 消息占位）新皮肤：星夜外壳下的统一冰蓝白卡片。
+   所有类名以 collab- 开头，不复用旧的白底小图标 rail；卡片边界由统一边框和阴影保持。 */
 
-.collab-im{flex:1;min-height:0;min-width:0;display:grid;background:var(--card);border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow);overflow:hidden}
-.collab-im.chat{grid-template-columns:64px 300px minmax(0,1fr) 250px}
-.collab-im.contacts{grid-template-columns:64px 320px minmax(0,1fr)}
-.collab-im.hide-info{grid-template-columns:64px 300px minmax(0,1fr)}
-.collab-im.hide-info .collab-info{display:none}
-
-.collab-rail{background:var(--surface);border-right:1px solid var(--line-soft);display:flex;flex-direction:column;align-items:center;padding:14px 0 16px;gap:8px;min-height:0}
-.collab-rail-btn{position:relative;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--faint);background:transparent;transition:.18s}
-.collab-rail-btn:hover{background:var(--brand-soft);color:var(--text)}
-.collab-rail-btn.active{background:var(--brand-light);color:var(--brand)}
-.collab-rail-badge{position:absolute;top:1px;right:0;min-width:15px;height:15px;border-radius:99px;background:var(--danger);color:#fff;font-size:9px;display:grid;place-items:center;padding:0 4px;line-height:1}
-.collab-rail-line{width:28px;height:1px;background:var(--line);margin:4px 0}
-.collab-me{margin-top:auto;width:34px;height:34px;border-radius:50%;background:var(--brand-light);color:var(--brand);display:grid;place-items:center;font-weight:700;font-size:12px}
-
-.collab-col{display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px solid var(--line-soft)}
-.collab-col-head{padding:13px 14px 10px;border-bottom:1px solid var(--line-soft);flex:none}
-.collab-col-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}
-.collab-col-title h2{margin:0;font-size:14px}
-.collab-col-title span{color:var(--faint);font-size:10.5px;white-space:nowrap}
-.collab-search{display:flex;align-items:center;gap:7px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px 10px;color:var(--faint)}
-.collab-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:11.5px;color:var(--ink);padding:0}
-.collab-search input::placeholder{color:var(--faint)}
-.collab-tabs{display:flex;gap:14px;margin-top:11px;font-size:11.5px;color:var(--muted)}
-.collab-tabs button{position:relative;padding:0 0 5px;background:transparent;color:var(--muted);font-size:11.5px}
-.collab-tabs button.on{color:var(--brand);font-weight:600}
-.collab-tabs button.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--brand);border-radius:2px}
-.collab-tabs b{background:var(--warning-bg);color:var(--warning);font-size:9px;border-radius:99px;padding:1px 5px;margin-left:3px;font-weight:700}
-.collab-scroll{flex:1;overflow-y:auto;min-height:0;padding:7px 8px}
-
-.collab-avatar{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
-.collab-tone-blue{background:var(--brand-light);color:var(--brand)}
-.collab-tone-green{background:var(--success-bg);color:var(--success)}
-.collab-tone-amber{background:var(--warning-bg);color:var(--warning)}
-.collab-tone-purple{background:#F3EEFF;color:#6941C6}
-.collab-tone-rose{background:#FFF0F2;color:#C01048}
-.collab-tone-self{background:var(--brand);color:#fff}
-html.dark .collab-tone-purple{background:#2A2340;color:#B9A3FF}
-html.dark .collab-tone-rose{background:#3A1E28;color:#FF90B3}
-
-.collab-list-item{width:100%;display:flex;align-items:center;gap:9px;padding:9px 8px;border-radius:11px;margin-bottom:1px;text-align:left;background:transparent;color:inherit;transition:.15s}
-.collab-list-item:hover{background:var(--bg)}
-.collab-list-item.active{background:var(--brand-soft)}
-.collab-li-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.collab-li-top{display:flex;align-items:center;gap:5px;min-width:0}
-.collab-li-top strong{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.collab-li-top time{margin-left:auto;color:var(--faint);font-size:9.5px;white-space:nowrap}
-.collab-li-bottom{display:flex;align-items:center;gap:7px;min-width:0}
-.collab-li-bottom > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint);font-size:10.5px}
-.collab-online-dot{width:7px;height:7px;border-radius:50%;background:var(--success);flex:none}
-.collab-unread{margin-left:auto;background:var(--brand);color:#fff;min-width:16px;height:16px;border-radius:99px;font-size:9.5px;display:grid;place-items:center;padding:0 4px;flex:none}
-.collab-empty{color:var(--faint);font-size:11.5px;text-align:center;padding:22px 8px}
-
-.collab-request-row,.collab-share-row{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid var(--line-soft)}
-.collab-request-row:last-child,.collab-share-row:last-child{border-bottom:0}
-.collab-req-main{flex:1;min-width:0}
-.collab-req-main strong,.collab-share-row strong{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.collab-req-main span,.collab-share-row span{display:block;color:var(--faint);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.collab-req-actions{display:flex;gap:5px;flex:none}
-.collab-kb-ico{width:32px;height:32px;border-radius:9px;background:var(--brand-light);color:var(--brand);display:grid;place-items:center;flex:none}
-
-.collab-chip{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 7px;border-radius:999px;background:var(--bg);color:var(--muted);border:1px solid var(--line);white-space:nowrap;font-weight:500}
-.collab-chip.blue{background:var(--brand-light);border-color:transparent;color:var(--brand)}
-.collab-chip.green{background:var(--success-bg);border-color:transparent;color:var(--success)}
-.collab-chip.amber{background:var(--warning-bg);border-color:transparent;color:var(--warning)}
-.collab-dot{width:6px;height:6px;border-radius:50%;background:var(--success);flex:none}
-
-.collab-chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
-.collab-chat-head{height:64px;flex:none;background:var(--card);border-bottom:1px solid var(--line-soft);display:flex;align-items:center;gap:9px;padding:0 16px}
-.collab-chat-name{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700}
-.collab-chat-sub{font-size:10px;color:var(--faint);margin-top:1px}
-.collab-chat-actions{margin-left:auto;display:flex;gap:7px;align-items:center}
-.collab-chat-body{flex:1;overflow-y:auto;min-height:0;padding:16px 20px 10px}
-.collab-day{text-align:center;color:var(--faint);font-size:10px;margin:2px 0 14px}
-.collab-sys-note{text-align:center;color:var(--faint);font-size:10px;margin:0 0 14px}
-.collab-msg{display:flex;gap:9px;margin-bottom:13px;align-items:flex-start}
-.collab-msg.me{flex-direction:row-reverse}
-.collab-msg-avatar{width:28px;height:28px;border-radius:9px;font-size:10px}
-.collab-msg-wrap{max-width:72%;display:flex;flex-direction:column}
-.collab-msg.me .collab-msg-wrap{align-items:flex-end}
-.collab-msg-meta{font-size:9.5px;color:var(--faint);margin-bottom:3px}
-.collab-bubble{background:var(--card);border:1px solid var(--line);border-radius:12px 12px 12px 4px;padding:9px 11px;font-size:12px;line-height:1.65;color:var(--text);white-space:pre-wrap;word-break:break-word}
-.collab-msg.me .collab-bubble{background:var(--brand);border-color:var(--brand);color:#fff;border-radius:12px 12px 4px 12px}
-.collab-file-msg{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);border-radius:12px 12px 12px 4px;padding:9px 11px;min-width:240px;max-width:100%}
-.collab-file-ico{width:32px;height:34px;border-radius:9px;background:var(--success-bg);color:var(--success);display:grid;place-items:center;flex:none}
-.collab-file-msg strong{display:block;font-size:11.5px;word-break:break-all}
-.collab-file-msg span{display:block;font-size:10px;color:var(--faint);margin-top:1px}
-.collab-read{font-size:9.5px;color:var(--faint);margin-top:3px;text-align:right}
-
-.collab-composer{flex:none;background:var(--card);border-top:1px solid var(--line-soft);padding:10px 14px 12px}
-.collab-composer-box{border:1px solid var(--line);border-radius:13px;padding:9px 11px;background:var(--card);box-shadow:0 6px 18px rgba(16,24,40,.04)}
-.collab-composer textarea{width:100%;border:0;outline:0;resize:none;background:transparent;font-size:12px;line-height:1.6;color:var(--ink);min-height:40px;max-height:120px}
-.collab-composer textarea::placeholder{color:var(--faint)}
-.collab-composer-tools{display:flex;align-items:center;gap:6px;color:var(--faint)}
-.collab-tool-btn{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--faint);background:transparent}
-.collab-tool-btn:hover{background:var(--bg);color:var(--text)}
-.collab-composer-spacer{flex:1}
-.collab-send-btn{width:30px;height:30px;border-radius:9px;background:var(--brand);color:#fff;display:grid;place-items:center}
-.collab-send-btn:disabled{opacity:.45;cursor:not-allowed}
-.collab-hint{font-size:9.5px;color:var(--faint);margin-top:7px;text-align:center}
-
-.collab-info{background:var(--card);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;min-height:0;overflow-y:auto}
-.collab-info-head{padding:22px 16px 15px;text-align:center;border-bottom:1px solid var(--line-soft)}
-.collab-bigav{width:58px;height:58px;border-radius:18px;font-size:20px;margin:0 auto 9px}
-.collab-info-head strong{font-size:14px}
-.collab-info-dept{color:var(--faint);font-size:10.5px;margin-top:2px}
-.collab-info-chips{display:flex;gap:6px;justify-content:center;margin-top:11px}
-.collab-info-sec{padding:13px 15px;border-bottom:1px solid var(--line-soft)}
-.collab-info-sec h4{font-size:10px;font-weight:700;color:var(--faint);letter-spacing:.06em;margin:0 0 9px}
-.collab-mini-kb{display:flex;align-items:center;gap:8px;padding:6px 0}
-.collab-mini-kb > .icon{color:var(--brand)}
-.collab-mini-kb > div{flex:1;min-width:0}
-.collab-mini-kb strong{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.collab-mini-kb span{display:block;font-size:9.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.collab-mini-kb .collab-chip{flex:none}
-.collab-common{display:flex;align-items:center;gap:6px;margin-top:4px}
-.collab-mini-av{width:25px;height:25px;border-radius:8px;display:grid;place-items:center;font-size:9.5px;font-weight:700}
-.collab-common-count{margin-left:auto;color:var(--faint);font-size:10px}
-.collab-text-link{display:block;color:var(--brand);font-size:10.5px;padding:4px 0;background:transparent;text-align:left}
-.collab-danger{color:var(--danger)}
-
-.collab-contact-body{background:var(--bg);padding:18px 20px;overflow-y:auto;min-height:0}
-.collab-contact-card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:15px 16px;margin-bottom:13px}
-.collab-contact-card h3{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.collab-contact-card p{margin:0;color:var(--faint);font-size:10.5px;line-height:1.65}
-.collab-addbox{display:flex;gap:7px;margin-top:11px}
-.collab-input{flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:11.5px;color:var(--text);background:var(--card);outline:0}
-.collab-input:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-light)}
-.collab-fineprint{margin-top:9px;color:var(--faint);font-size:10px}
-.collab-note{border:1px dashed var(--line);background:var(--surface);border-radius:11px;padding:11px 12px;color:var(--muted);font-size:10.5px;line-height:1.65}
-.collab-note b{color:var(--text)}
-.collab-contact-card .collab-share-row .collab-chip{margin-left:auto}
-.collab-search-results{margin-top:10px;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--card)}
-.collab-search-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-top:1px solid var(--line-soft)}
-.collab-search-row:first-child{border-top:0}
-.collab-search-row .collab-req-main{flex:1;min-width:0}
-.collab-search-row .collab-req-main span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.collab-section-title{padding:12px 0 4px;color:var(--faint);font-size:10.5px}
-.collab-section-title:first-child{padding-top:0}
-.collab-friend-row{display:flex;align-items:center;gap:6px}
-.collab-friend-row .collab-list-item{flex:1;min-width:0}
-.collab-list-actions{display:flex;align-items:center;gap:5px;flex:none}
-.collab-mini-btn{padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--muted);font-size:10px;line-height:1.3;white-space:nowrap;cursor:pointer}
-.collab-mini-btn:hover{border-color:var(--brand);color:var(--brand)}
-.collab-mini-btn.danger{color:var(--danger);border-color:var(--danger-bg)}
-.collab-mini-btn.danger:hover{border-color:var(--danger);color:var(--danger)}
-
-@media(max-width:1180px){
-  .collab-im.chat{grid-template-columns:60px 270px minmax(0,1fr)}
-  .collab-info{display:none}
-  .collab-chat-actions .btn:last-child{display:none}
+.collab-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 30px 22px;
+  overflow: hidden;
+  color: #17213b;
 }
-@media(max-width:860px){
-  .top-nav .nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:99px;background:var(--danger);color:#fff;font-size:9px;font-weight:700;padding:0 4px;line-height:1}
-.collab-page{padding:16px}
-  .collab-im.chat,.collab-im.contacts{grid-template-columns:56px minmax(0,1fr)}
-  .collab-col{display:none}
-  .collab-info{display:none}
-  .collab-chat-head{height:58px;padding:0 12px}
-  .collab-chat-actions .btn:first-child{display:none}
-  .collab-rail{padding:12px 0}
+
+/* 顶部标题区 */
+.collab-hero {
+  height: 82px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  color: #fff;
+}
+.collab-eyebrow { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+.collab-eyebrow-line { width: 22px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #6de3d2, #607eff); }
+.collab-eyebrow > span:last-child { font-size: 10px; font-weight: 700; letter-spacing: .17em; color: #84dacb; }
+.collab-hero h1 { margin: 0; display: flex; align-items: center; gap: 12px; font-size: 29px; line-height: 1.15; font-weight: 750; color: #f9fbff; }
+.collab-hero-soft { padding: 4px 9px; border-radius: 99px; border: 1px solid rgba(177, 198, 255, .16); background: rgba(111, 137, 255, .09); color: rgba(225, 233, 255, .54); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+.collab-hero p { margin: 7px 0 0; font-size: 12px; color: rgba(213, 225, 255, .6); }
+.collab-hero-actions { display: flex; align-items: center; gap: 9px; flex: none; }
+.collab-btn { height: 38px; border-radius: 11px; padding: 0 15px; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.collab-btn .icon { width: 15px; height: 15px; }
+.collab-btn.is-glass { color: rgba(241, 246, 255, .9); background: rgba(111, 139, 255, .12); border: 1px solid rgba(164, 187, 255, .22); }
+.collab-btn.is-primary { color: #fff; background: linear-gradient(135deg, #4e80ff, #2e57ed); border: 1px solid rgba(183, 201, 255, .35); box-shadow: 0 10px 24px rgba(43, 80, 235, .35), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.collab-btn-mini { min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 99px; background: rgba(255, 255, 255, .12); color: #dce8ff; font-size: 10px; font-weight: 600; }
+.collab-btn:disabled, .collab-mini-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+/* 主体骨架 */
+.collab-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 214px minmax(0, 1fr); gap: 16px; margin-top: 4px; }
+.collab-workspace-chat { grid-template-columns: 214px minmax(0, 1fr); }
+.collab-card { border: 1px solid #c8dcf2; border-radius: 18px; overflow: hidden; color: #243652; background: linear-gradient(155deg, #edf5ff 0%, #f7fbff 50%, #ffffff 100%); box-shadow: 0 15px 36px rgba(5, 12, 42, .2), inset 0 1px 0 rgba(255, 255, 255, .86); }
+
+/* 左侧关系导航 */
+.collab-nav-card { padding: 17px 13px 13px; display: flex; flex-direction: column; min-height: 0; }
+.collab-nav-kicker { display: flex; align-items: center; gap: 8px; padding: 0 7px; color: #243554; font-size: 12px; font-weight: 750; }
+.collab-nav-ring { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #5b83ff, #345df2); box-shadow: 0 5px 12px rgba(53, 93, 242, .28); }
+.collab-nav-ring .icon { width: 15px; height: 15px; }
+.collab-nav-sub { margin: 8px 8px 16px; color: #7c8bab; font-size: 10px; line-height: 1.65; }
+.collab-nav-btn { width: 100%; height: 42px; display: flex; align-items: center; gap: 9px; margin-bottom: 3px; padding: 0 10px; border-radius: 11px; background: transparent; color: #4e5f7e; font-size: 12px; font-weight: 550; text-align: left; cursor: pointer; }
+.collab-nav-btn > .icon { width: 16px; height: 16px; color: #7087b4; }
+.collab-nav-btn:hover { background: rgba(255, 255, 255, .48); color: #31558c; }
+.collab-nav-btn.is-on { color: #fff; background: linear-gradient(100deg, #3968f2, #3b58da); box-shadow: 0 8px 18px rgba(49, 88, 225, .25), inset 0 1px 0 rgba(255, 255, 255, .25); }
+.collab-nav-btn.is-on > .icon { color: #fff; }
+.collab-nav-btn.is-soon { color: #91a1bb; }
+.collab-nav-n { margin-left: auto; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 5px; border-radius: 99px; background: rgba(48, 80, 180, .1); color: #405d9d; font-size: 10px; }
+.collab-nav-btn.is-on .collab-nav-n { background: rgba(255, 255, 255, .19); color: #fff; }
+.collab-nav-btn.is-soon .collab-nav-n { padding: 0 6px; background: #edf3ff; color: #7890b7; font-size: 9px; }
+.collab-nav-n.is-alert { background: #ff9e4a; color: #2a1e0f; font-weight: 800; }
+.collab-nav-rule { height: 1px; margin: 10px 7px 12px; background: rgba(112, 139, 196, .18); }
+.collab-nav-label { padding: 0 8px 6px; color: #94a2b9; font-size: 10px; }
+.collab-nav-foot { margin-top: auto; padding: 11px 11px 10px; border: 1px solid #cbddf2; border-radius: 12px; background: rgba(255, 255, 255, .56); }
+.collab-nav-foot > div { display: flex; align-items: center; gap: 6px; color: #3c5681; font-size: 10px; font-weight: 650; }
+.collab-nav-foot .icon { width: 13px; height: 13px; color: #4f74c9; }
+.collab-nav-foot p { margin: 5px 0 0; color: #8191aa; font-size: 9.5px; line-height: 1.65; }
+
+/* 右侧主区与统计卡 */
+.collab-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.collab-stats { height: 68px; flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.collab-stat { display: flex; align-items: center; gap: 11px; padding: 11px 14px; border: 1px solid #c8dcf2; border-radius: 15px; background: linear-gradient(155deg, #edf5ff 0%, #f7fbff 50%, #ffffff 100%); box-shadow: 0 15px 36px rgba(5, 12, 42, .2), inset 0 1px 0 rgba(255, 255, 255, .86); color: #315f9a; text-align: left; cursor: pointer; overflow: hidden; }
+.collab-stat:hover { border-color: #a9c8eb; }
+.collab-stat-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 11px; color: #386bc2; background: linear-gradient(140deg, #e8f2ff, #d4e7ff); border: 1px solid #c1dcf7; }
+.collab-stat-icon .icon { width: 18px; height: 18px; }
+.collab-stat strong { display: block; font-size: 21px; line-height: 1; font-weight: 780; letter-spacing: -.02em; }
+.collab-stat small { display: block; margin-top: 4px; font-size: 10px; font-weight: 600; opacity: .72; }
+.collab-stat em { margin-left: auto; font-style: normal; font-size: 9px; opacity: .55; white-space: nowrap; }
+
+/* 主列表与右侧卡片 */
+.collab-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 12px; }
+.collab-list-card { min-height: 0; display: flex; flex-direction: column; padding: 17px 17px 14px; }
+.collab-card-head { display: flex; align-items: flex-start; gap: 11px; }
+.collab-card-ico { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; color: #386bc2; background: linear-gradient(140deg, #e8f2ff, #d4e7ff); border: 1px solid #c1dcf7; }
+.collab-card-ico .icon { width: 17px; height: 17px; }
+.collab-card-title { flex: 1; min-width: 0; }
+.collab-card-title h2 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: #203451; font-size: 15px; line-height: 1.2; font-weight: 750; }
+.collab-card-title p { margin: 4px 0 0; color: #7b8ca6; font-size: 10px; line-height: 1.55; }
+.collab-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 99px; background: #e2efff; color: #4878b2; font-size: 9px; font-weight: 600; white-space: nowrap; }
+
+/* 微信式好友条目：整行点击进入对话；只看右侧 … 才展开屏蔽/删除菜单 */
+.collab-search-box { height: 36px; margin-top: 14px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid #c6dff4; border-radius: 10px; background: rgba(255, 255, 255, .75); color: #8da4c0; font-size: 11px; }
+.collab-search-box .icon { width: 14px; height: 14px; flex: none; }
+.collab-search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #243652; font-size: 11px; }
+.collab-search-box input::placeholder { color: #91a5bd; }
+.collab-kbd { margin-left: auto; padding: 1px 5px; border: 1px solid #d8e5f3; border-radius: 6px; color: #9bb0c9; font-size: 9px; }
+.collab-friend-list { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 12px; border-top: 1px solid #dbe8f5; overflow-y: auto; }
+.collab-friend-row { position: relative; flex: none; display: flex; align-items: stretch; min-height: 106px; border-bottom: 1px solid #dce8f4; background: rgba(244, 250, 255, .62); }
+.collab-friend-row.is-menu-open { background: linear-gradient(90deg, rgba(236, 246, 255, .96), rgba(246, 251, 255, .8)); box-shadow: inset 3px 0 0 #4f7bf2; }
+.collab-friend-row.is-blocked .collab-friend-open { opacity: .68; }
+.collab-friend-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 8px 12px 12px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.collab-friend-open:hover .collab-friend-name strong { color: #2e5bb5; }
+.collab-avatar { width: 58px; height: 58px; flex: none; display: grid; place-items: center; border-radius: 16px; border: 1px solid #bad6f2; background: linear-gradient(145deg, #e8f2ff, #cfe4ff); color: #3a6fc7; font-size: 23px; font-weight: 800; letter-spacing: -.02em; }
+.collab-avatar.collab-avatar-sm { width: 32px; height: 32px; border-radius: 10px; font-size: 12px; border-color: #c1dcf7; }
+.collab-tone-blue { color: #3a6fc7 !important; background: linear-gradient(145deg, #e8f2ff, #cfe4ff) !important; }
+.collab-tone-green { color: #16836c !important; background: linear-gradient(145deg, #e4f9ef, #ccf2e0) !important; }
+.collab-tone-amber { color: #a36a18 !important; background: linear-gradient(145deg, #fff3df, #ffe7bf) !important; }
+.collab-tone-purple { color: #6e54b8 !important; background: linear-gradient(145deg, #f0eaff, #e4d8ff) !important; }
+.collab-tone-rose { color: #b24b66 !important; background: linear-gradient(145deg, #ffe8ed, #ffd7df) !important; }
+.collab-friend-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.collab-friend-name { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.collab-friend-name strong { color: #1e304c; font-size: 17px; font-weight: 650; letter-spacing: .01em; }
+.collab-friend-name em { padding: 3px 7px; border-radius: 7px; background: #eaf4ff; color: #6f87a5; font-size: 10px; font-style: normal; }
+.collab-friend-preview { overflow: hidden; color: #7890ad; font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
+.collab-friend-side { position: relative; flex: none; width: 92px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 9px; padding-right: 14px; }
+.collab-friend-side time { color: #8fa3bf; font-size: 11px; font-variant-numeric: tabular-nums; }
+.collab-more-btn { width: 36px; height: 32px; display: grid; place-items: center; border: 1px solid #d0e1f3; border-radius: 9px; background: #fff; color: #7b92b1; box-shadow: 0 3px 7px rgba(39, 80, 136, .06); cursor: pointer; }
+.collab-more-btn .icon { width: 18px; height: 18px; }
+.collab-more-btn:hover { border-color: #a9c8ea; color: #3a64ad; }
+.collab-friend-row.is-menu-open .collab-more-btn { border-color: #3868e9; background: #3868e9; color: #fff; box-shadow: 0 5px 13px rgba(47, 92, 224, .24); }
+.collab-friend-menu { position: absolute; top: 88px; right: 10px; z-index: 5; width: 164px; padding: 6px; border: 1px solid #d2e1f2; border-radius: 14px; background: #fff; box-shadow: 0 18px 40px rgba(14, 31, 70, .22), 0 2px 6px rgba(19, 46, 91, .08); }
+.collab-friend-menu button { width: 100%; height: 40px; display: flex; align-items: center; gap: 9px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: #40587a; font-size: 12px; text-align: left; cursor: pointer; }
+.collab-friend-menu button:hover { background: #f2f8ff; }
+.collab-friend-menu button.is-danger { color: #d05266; }
+.collab-friend-menu button.is-danger:hover { background: #fff3f5; }
+.collab-friend-menu .icon { width: 15px; height: 15px; flex: none; }
+.collab-menu-rule { display: block; height: 1px; margin: 3px 5px; background: #e6edf6; }
+.collab-add-more { flex: 1; min-height: 88px; margin: 10px 0 4px; display: flex; align-items: center; justify-content: center; gap: 11px; border: 1.5px dashed #9dc6e8; border-radius: 15px; background: rgba(242, 250, 255, .65); color: #5e8cb7; cursor: pointer; text-align: left; }
+.collab-add-more:hover { border-color: #73aade; background: rgba(235, 247, 255, .9); }
+.collab-add-more-plus { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid #c7e4fb; background: #dff1ff; color: #3d7bc5; }
+.collab-add-more strong { display: block; color: #416d98; font-size: 11px; font-weight: 700; }
+.collab-add-more small { display: block; margin-top: 3px; color: #83a3bf; font-size: 9.5px; }
+.collab-list-foot { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 10px; color: #86a2c0; font-size: 9.5px; }
+.collab-list-foot .icon { width: 12px; height: 12px; color: #74a6d4; }
+
+/* 其他页签列表 */
+.collab-tab-list { flex: 1; min-height: 0; margin-top: 13px; overflow-y: auto; border-top: 1px solid #dbe8f5; }
+.collab-person-row, .collab-side-person, .collab-outgoing-row { display: flex; align-items: center; gap: 9px; padding: 10px 3px; border-bottom: 1px solid #dce8f4; }
+.collab-person-main { flex: 1; min-width: 0; }
+.collab-person-main strong { display: block; overflow: hidden; color: #314b70; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.collab-person-main span { display: block; overflow: hidden; margin-top: 2px; color: #8298b4; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.collab-row-actions { flex: none; display: flex; gap: 5px; }
+.collab-mini-btn { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #cce0f4; border-radius: 8px; background: #f5faff; color: #577698; font-size: 10px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.collab-mini-btn:hover { border-color: #9dc1e7; color: #3966a7; }
+.collab-mini-btn.is-primary { border-color: transparent; background: linear-gradient(135deg, #4278f0, #315add); color: #fff; box-shadow: 0 5px 13px rgba(49, 90, 221, .25); }
+.collab-link-btn { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 0; border: 0; background: transparent; color: #3e72be; font-size: 10px; font-weight: 700; cursor: pointer; }
+.collab-link-btn .icon { width: 12px; height: 12px; }
+.collab-empty-state { flex: 1; min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; color: #98a9c0; font-size: 10px; text-align: center; }
+.collab-empty-state p { margin: 9px 0 0; }
+.collab-empty-icon { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #c5daf0; border-radius: 12px; background: rgba(255, 255, 255, .6); color: #6c92c8; }
+
+/* 右侧：添加好友 / 请求待办 / 共享知识库 */
+.collab-side-stack { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.collab-side-stack > .collab-card { padding: 15px 16px 13px; }
+.collab-add-card { flex: none; }
+.collab-addbox { display: flex; gap: 7px; margin-top: 12px; }
+.collab-addbox input { flex: 1; min-width: 0; height: 36px; padding: 0 11px; border: 1px solid #c7ddf2; border-radius: 10px; background: rgba(255, 255, 255, .78); color: #243652; font-size: 11px; outline: 0; }
+.collab-addbox input::placeholder { color: #9eafc4; }
+.collab-addbox input:focus { border-color: #7fa9e9; box-shadow: 0 0 0 3px rgba(80, 132, 232, .1); }
+.collab-addbox .collab-mini-btn { height: 36px; padding: 0 15px; border-radius: 10px; font-size: 11px; }
+.collab-fineprint { display: flex; align-items: center; gap: 6px; margin-top: 9px; color: #8fa4bd; font-size: 9.5px; }
+.collab-fineprint .icon { width: 12px; height: 12px; flex: none; color: #7594be; }
+.collab-inline-note { margin-top: 8px; color: #8da1bd; font-size: 10px; line-height: 1.55; }
+.collab-search-results { margin-top: 9px; padding: 0 9px; border: 1px solid #d5e5f6; border-radius: 11px; background: rgba(255, 255, 255, .62); }
+.collab-search-results .collab-person-row:last-child { border-bottom: 0; }
+.collab-requests-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.collab-empty-line { flex: 1; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 7px; color: #98a9c0; font-size: 10px; }
+.collab-empty-line > span { width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid #c5daf0; border-radius: 50%; background: rgba(255, 255, 255, .55); color: #6c92c8; }
+.collab-empty-line .icon { width: 11px; height: 11px; }
+.collab-side-requests { margin-top: 8px; overflow-y: auto; }
+.collab-side-requests .collab-side-person { padding: 8px 0; }
+.collab-out-title { display: flex; align-items: center; gap: 7px; margin: 4px 0 7px; color: #8da1bc; font-size: 9.5px; }
+.collab-out-title::after { content: ""; flex: 1; height: 1px; background: #dbe8f6; }
+.collab-outgoing-row { gap: 8px; padding: 8px; border: 1px solid #d5e5f6; border-radius: 11px; background: rgba(255, 255, 255, .64); }
+.collab-outgoing-row .collab-mini-btn { height: 26px; padding: 0 9px; border-radius: 8px; font-size: 9.5px; color: #5479b0; }
+.collab-share-card { flex: none; display: flex; align-items: flex-start; gap: 11px; }
+.collab-share-card .collab-card-ico { width: 34px; height: 34px; }
+.collab-share-card .collab-text-link { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 0; border: 0; background: transparent; color: #3e72be; font-size: 10px; font-weight: 700; cursor: pointer; }
+.collab-text-link .icon { width: 12px; height: 12px; }
+
+/* 底部隐私说明 */
+.collab-privacy { flex: none; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid #c8dcf2; border-radius: 14px; background: linear-gradient(155deg, #edf5ff 0%, #f7fbff 50%, #ffffff 100%); box-shadow: 0 15px 36px rgba(5, 12, 42, .2), inset 0 1px 0 rgba(255, 255, 255, .86); }
+.collab-privacy-icon { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 1px solid #c1dcf7; border-radius: 10px; color: #386bc2; background: linear-gradient(140deg, #e8f2ff, #d4e7ff); }
+.collab-privacy-icon .icon { width: 16px; height: 16px; }
+.collab-privacy strong { display: block; margin-bottom: 2px; color: #405878; font-size: 10.5px; }
+.collab-privacy p { margin: 0; color: #8297b2; font-size: 9.5px; line-height: 1.55; }
+.collab-privacy-state { margin-left: auto; flex: none; display: flex; align-items: center; gap: 5px; color: #6782ad; font-size: 9px; }
+.collab-privacy-state::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #39bf9b; }
+
+/* 消息占位页 */
+.collab-chat-coming { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 36px; text-align: center; }
+.collab-chat-coming-icon { width: 58px; height: 58px; display: grid; place-items: center; border: 1px solid #c1dcf7; border-radius: 18px; background: linear-gradient(140deg, #e8f2ff, #d4e7ff); color: #386bc2; }
+.collab-chat-coming-icon .icon { width: 28px; height: 28px; }
+.collab-chat-coming h2 { margin: 15px 0 6px; color: #203451; font-size: 17px; }
+.collab-chat-coming p { max-width: 460px; margin: 0 0 16px; color: #8397b3; font-size: 11px; line-height: 1.7; }
+
+/* 窄屏适配：先堆叠右栏，再把关系导航收成横向胶囊，保持核心操作可点。 */
+@media (max-width: 1260px) {
+  .collab-page { padding-left: 20px; padding-right: 20px; overflow-y: auto; }
+  .collab-workspace { grid-template-columns: 190px minmax(0, 1fr); }
+  .collab-grid { grid-template-columns: minmax(0, 1fr) minmax(0, .88fr); }
+  .collab-stat em { display: none; }
+}
+@media (max-width: 1080px) {
+  .collab-workspace { display: flex; flex-direction: column; }
+  .collab-nav-card { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .collab-nav-kicker { margin-right: 8px; }
+  .collab-nav-sub, .collab-nav-label, .collab-nav-rule, .collab-nav-foot { display: none; }
+  .collab-nav-btn { width: auto; margin-bottom: 0; }
+  .collab-grid { grid-template-columns: minmax(0, 1fr); }
+  .collab-list-card { min-height: 420px; }
+  .collab-side-stack { min-height: 0; }
+  .collab-page { overflow-y: auto; }
+}
+@media (max-width: 760px) {
+  .collab-page { padding: 15px; }
+  .collab-hero { height: auto; min-height: 82px; align-items: flex-start; flex-direction: column; gap: 12px; padding-bottom: 14px; }
+  .collab-hero h1 { flex-wrap: wrap; font-size: 25px; }
+  .collab-hero-soft { font-size: 10px; }
+  .collab-stats { height: auto; grid-template-columns: 1fr; }
+  .collab-stat { min-height: 62px; }
+  .collab-friend-side { width: 74px; padding-right: 9px; }
+  .collab-friend-open { gap: 10px; padding-left: 8px; }
+  .collab-avatar { width: 46px; height: 46px; border-radius: 14px; font-size: 18px; }
+  .collab-friend-name strong { font-size: 15px; }
+  .collab-friend-preview { font-size: 11px; }
+  .collab-friend-menu { right: 4px; }
+  .collab-privacy-state { display: none; }
 }
